@@ -4,6 +4,7 @@ from threading import Barrier
 from uuid import uuid4
 
 from django.contrib.auth.tokens import default_token_generator
+from django.core import mail
 from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
@@ -61,6 +62,115 @@ class PlatformSessionTests(TestCase):
         self.assertRedirects(result, "/invite/complete/")
         user.refresh_from_db()
         self.assertTrue(user.check_password("new-company-passphrase"))
+
+
+class CompanyAdminSetupTests(TestCase):
+    password = "quiet cactus orbit 64"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = create_platform_user()
+        cls.company = Brand.objects.create(name="Alder Trading")
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(self.root)
+        self.url = f"/api/platform/companies/{self.company.pk}/admins/"
+
+    def test_company_admin_can_sign_in_without_an_invitation(self):
+        self.assertEqual(self.client.get(self.url).data, [])
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self.url, {
+                "email": " Manager@Example.com ", "password": self.password,
+                "role": "SUPER_ADMIN", "is_superuser": True,
+            }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        user = User.objects.get(pk=response.data["id"])
+        result = {"id": user.pk, "email": "manager@example.com", "status": "active"}
+        self.assertEqual(response.data, result)
+        self.assertEqual(self.client.get(self.url).data, [result])
+        self.assertEqual(user.brand_id, self.company.pk)
+        self.assertFalse(user.is_superuser)
+        self.assertFalse(user.is_staff)
+        self.assertEqual(user.role, "ADMIN")
+        self.assertNotEqual(user.password, self.password)
+        self.assertTrue(user.check_password(self.password))
+        self.assertEqual(mail.outbox, [])
+        audit = PlatformAudit.objects.get(brand=self.company, action="admin_created")
+        self.assertEqual(audit.actor, self.root)
+        self.assertEqual(audit.details, {"user_id": user.pk})
+
+        admin = APIClient()
+        login = admin.post("/api/auth/login/", {"email": user.email, "password": self.password}, format="json")
+        self.assertEqual(login.status_code, 200, login.data)
+        self.assertEqual(login.data["role"], "ADMIN")
+        self.assertEqual(login.data["brand_id"], self.company.pk)
+        admin.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        self.assertEqual(admin.get(self.url).status_code, 403)
+        self.assertEqual(admin.post(self.url, {}, format="json").status_code, 403)
+
+    def test_invalid_credentials_do_not_create_an_account(self):
+        User.objects.create_user(username="legacy", email="Legacy@Example.com")
+        for fields, error_field in (
+            ({"email": "manager@example.com"}, "password"),
+            ({"email": "not-an-email", "password": self.password}, "email"),
+            ({"email": "legacy@example.com", "password": self.password}, "email"),
+            ({"email": "manager@example.com", "password": "123456789012"}, "password"),
+            ({"email": "manager@example.com", "password": f"{self.password} "}, "password"),
+        ):
+            with self.subTest(fields=fields):
+                response = self.client.post(self.url, fields, format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn(error_field, response.data)
+        self.assertFalse(self.company.users.exists())
+        self.assertFalse(PlatformAudit.objects.filter(brand=self.company).exists())
+
+    def test_existing_admins_keep_their_access_and_block_new_setup(self):
+        pending = User.objects.create_user(
+            username="invited", email="invited@example.com", brand=self.company, role="ADMIN",
+        )
+        inactive = User.objects.create_user(
+            username="disabled", email="disabled@example.com", brand=self.company, role="ADMIN",
+            password=self.password, is_active=False,
+        )
+        User.objects.create_user(username="agent", email="agent@example.com", brand=self.company, role="AGENT")
+        self.assertEqual(self.client.get(self.url).data, [
+            {"id": pending.pk, "email": pending.email, "status": "pending"},
+            {"id": inactive.pk, "email": inactive.email, "status": "inactive"},
+        ])
+        response = self.client.post(self.url, {
+            "email": "new-admin@example.com", "password": self.password,
+        }, format="json")
+        self.assertEqual(response.status_code, 409, response.data)
+        pending.refresh_from_db()
+        self.assertFalse(pending.has_usable_password())
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class ConcurrentCompanyAdminSetupTests(TransactionTestCase):
+    def test_simultaneous_requests_create_only_one_admin(self):
+        root = create_platform_user()
+        company = Brand.objects.create(name="Concurrent setup")
+        barrier = Barrier(2)
+
+        def create_admin(email):
+            close_old_connections()
+            try:
+                client = APIClient()
+                client.force_authenticate(root)
+                barrier.wait(timeout=10)
+                response = client.post(f"/api/platform/companies/{company.pk}/admins/", {
+                    "email": email, "password": CompanyAdminSetupTests.password,
+                }, format="json")
+                return response.status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(create_admin, ["first@example.com", "second@example.com"]))
+        self.assertCountEqual(results, [201, 409])
+        self.assertEqual(company.users.filter(role="ADMIN").count(), 1)
+        self.assertEqual(PlatformAudit.objects.filter(brand=company, action="admin_created").count(), 1)
 
 
 class PaymentLedgerTests(TestCase):

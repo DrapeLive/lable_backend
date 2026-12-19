@@ -5,8 +5,9 @@ Run the Django migrations before starting updated web and Celery processes.
 Deploy the standalone console in `../lable_superadmin` alongside this release.
 Sign in with a Django superuser account. Set `PLATFORM_CONSOLE_ORIGIN` to the
 console's public origin and point the console's `DJANGO_API_URL` at this backend.
-The retired Django `/super-admin/` URLs return 404. Company invitations continue
-to use the configured SMTP account and Django's `/invite/` password setup pages.
+The retired Django `/super-admin/` URLs return 404. After creating a company,
+set up its main admin from the console using their email and password.
+Django's `/invite/` pages still accept previously issued links until they expire.
 
 The manual INR ledger starts empty. Record payments already received outside
 Stock Flow, with an optional dated renewal. Refund and correction entries leave

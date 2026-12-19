@@ -1,19 +1,17 @@
 from datetime import datetime, time, timedelta
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth.tokens import default_token_generator
-from django.core.mail import send_mail
-from django.urls import reverse
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
-from django.core.exceptions import PermissionDenied
-from django.db import transaction
-from django.shortcuts import get_object_or_404
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework import mixins, serializers, viewsets
+from drf_spectacular.utils import extend_schema, extend_schema_field
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action
+from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import BasePermission
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -132,31 +130,57 @@ class StaffSerializer(serializers.ModelSerializer):
         return User.objects.create_user(**validated_data)
 
 
-class AdminInvitationSerializer(serializers.ModelSerializer):
+class CompanyAdminSerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username", "email", "display_name")
+        fields = ("id", "email", "status")
+
+    @extend_schema_field(serializers.ChoiceField(choices=("active", "pending", "inactive")))
+    def get_status(self, user):
+        if not user.is_active:
+            return "inactive"
+        return "active" if user.has_usable_password() else "pending"
+
+
+class CompanyAdminSetupSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, min_length=12, max_length=128, trim_whitespace=False)
+    duplicate_email_message = "An account already exists for this email address."
 
     def validate_email(self, value):
         email = value.strip().lower()
         if User.objects.filter(email__iexact=email).exists():
-            raise serializers.ValidationError("An account already exists for this email address.")
+            raise serializers.ValidationError(self.duplicate_email_message)
         return email
 
+    def validate_password(self, value):
+        if value != value.strip():
+            raise serializers.ValidationError("Remove spaces from the beginning and end of the password.")
+        return value
 
-def invite_company_admin(request, company, serializer):
-    user = User.objects.create_user(brand=company, role="ADMIN", **serializer.validated_data)
-    serializer.instance = user
-    link = request.build_absolute_uri(reverse("platform-invitation", kwargs={
-        "uidb64": urlsafe_base64_encode(force_bytes(user.pk)),
-        "token": default_token_generator.make_token(user),
-    }))
-    transaction.on_commit(lambda: send_mail(
-        "Stock Flow company invitation",
-        f"You have been invited to manage {company.name} in Stock Flow. Set your password at {link}",
-        None, [user.email],
-    ), robust=True)
-    audit(request.user, "admin_invited", company, user_id=user.pk)
+    def create(self, validated_data):
+        password = validated_data.pop("password")
+        company = validated_data.pop("brand")
+        user = User(
+            username=f"company-admin-{uuid4().hex}", email=validated_data["email"],
+            display_name=company.name, brand=company, role="ADMIN",
+        )
+        try:
+            validate_password(password, user=user)
+        except ValidationError as error:
+            raise serializers.ValidationError({"password": error.messages}) from error
+
+        user.set_password(password)
+        try:
+            with transaction.atomic():
+                user.save(force_insert=True)
+        except IntegrityError as error:
+            if User.objects.filter(email__iexact=user.email).exists():
+                raise serializers.ValidationError({"email": self.duplicate_email_message}) from error
+            raise
+        return user
 
 
 class PlatformViewSet(viewsets.GenericViewSet):
@@ -224,14 +248,27 @@ class CompanyViewSet(PlatformViewSet, mixins.ListModelMixin, mixins.RetrieveMode
         set_company_active(request.user, company, serializer.validated_data["active"])
         return Response({"active": serializer.validated_data["active"]})
 
-    @action(detail=True, methods=["post"])
-    @transaction.atomic
+    @extend_schema(responses=CompanyAdminSerializer(many=True))
+    @action(detail=True, methods=["get"])
     def admins(self, request, pk=None):
         company = self.get_object()
-        serializer = AdminInvitationSerializer(data=request.data)
+        admins = company.users.filter(role="ADMIN").order_by("pk")
+        return Response(CompanyAdminSerializer(admins, many=True).data)
+
+    @extend_schema(request=CompanyAdminSetupSerializer, responses={201: CompanyAdminSerializer})
+    @admins.mapping.post
+    @transaction.atomic
+    def create_admin(self, request, pk=None):
+        company = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+        self.check_object_permissions(request, company)
+        if company.users.filter(role="ADMIN").exists():
+            return Response({"detail": "This company already has an admin account."}, status=status.HTTP_409_CONFLICT)
+
+        serializer = CompanyAdminSetupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        invite_company_admin(request, company, serializer)
-        return Response(serializer.data, status=201)
+        admin = serializer.save(brand=company)
+        audit(request.user, "admin_created", company, user_id=admin.pk)
+        return Response(CompanyAdminSerializer(admin).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["get"])
     def history(self, request, pk=None):
