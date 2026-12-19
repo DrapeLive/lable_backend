@@ -1,0 +1,98 @@
+Read-only company scope: Stock_flow (http://127.0.0.1:9000)
+Export Company HTTP 200
+Company: 1 records
+{"name":"Stock_flow","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a","state":"","country":"","gstin_present":false,"gst_registration_type":"","gst_applicable":""}
+Export Ledger HTTP 200
+Ledger: 34 records
+{"name":"Hello","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ed","parent":"Sales Accounts","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Local Sale","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ea","parent":"Sales Accounts","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Output CGST","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f8","parent":"Duties \u0026 Taxes","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Output IGST","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000fa","parent":"Duties \u0026 Taxes","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Output SGST","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f9","parent":"Duties \u0026 Taxes","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Shalu","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ee","parent":"Sundry Debtors","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Tesst","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ce","parent":"Sundry Debtors","group":"","gstin_present":false,"gst_registration_type":""}
+{"name":"Testtt","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ec","parent":"Sales Accounts","group":"","gstin_present":false,"gst_registration_type":""}
+Export Stock Item HTTP 200
+Stock Item: 5 records
+Invalid/missing HSN: 5; invalid/missing unit: 3
+{"name":"001","hsn":"\u0004 Not Found","unit":"no.","opening":"","closing":"-30.00 no.","opening_value":"0.00","closing_value":""}
+{"name":"002","hsn":"\u0004 Not Found","unit":"\u0004 Not Applicable","opening":"","closing":"","opening_value":"0.00","closing_value":""}
+{"name":"003","hsn":"\u0004 Not Found","unit":"\u0004 Not Applicable","opening":"","closing":"","opening_value":"0.00","closing_value":""}
+{"name":"004","hsn":"\u0004 Not Found","unit":"\u0004 Not Applicable","opening":"","closing":"","opening_value":"-100.00","closing_value":"-100.00"}
+{"name":"Juniour Shirt","hsn":"\u0004 Not Found","unit":"pcs","opening":"1000 pcs","closing":"1000 pcs","opening_value":"0.00","closing_value":"0.00"}
+Raw Junior Shirt STOCKITEM XML:
+<STOCKITEM NAME="Juniour Shirt" RESERVEDNAME=""><GUID TYPE="String">0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f7</GUID><PARENT TYPE="String">&#x4; Primary</PARENT><BASEUNITS TYPE="String">pcs</BASEUNITS><ALTERID TYPE="Number"> 275</ALTERID><CLOSINGBALANCE TYPE="Quantity"> 1000 pcs</CLOSINGBALANCE><OPENINGBALANCE TYPE="Quantity"> 1000 pcs</OPENINGBALANCE><OPENINGVALUE TYPE="Amount">0.00</OPENINGVALUE><CLOSINGVALUE TYPE="Amount">0.00</CLOSINGVALUE><GSTHSNCODE TYPE="String">&#x4; Not Found</GSTHSNCODE><GSTDETAILS.LIST><APPLICABLEFROM TYPE="Date">20260401</APPLICABLEFROM><TAXABILITY TYPE="String">Taxable</TAXABILITY><SRCOFGSTDETAILS TYPE="String">Specify Details Here</SRCOFGSTDETAILS><STATEWISEDETAILS.LIST><STATENAME TYPE="String">&#x4; Any</STATENAME><RATEDETAILS.LIST><GSTRATEDUTYHEAD TYPE="String">CGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE TYPE="String">Based on Value</GSTRATEVALUATIONTYPE><GSTRATE TYPE="Number"> 2.50</GSTRATE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD TYPE="String">SGST/UTGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE TYPE="String">Based on Value</GSTRATEVALUATIONTYPE><GSTRATE TYPE="Number"> 2.50</GSTRATE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD TYPE="String">IGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE TYPE="String">Based on Value</GSTRATEVALUATIONTYPE><GSTRATE TYPE="Number"> 5</GSTRATE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD TYPE="String">Cess</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE TYPE="String">&#x4; Not Applicable</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD TYPE="String">State Cess</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE TYPE="String">Based on Value</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST><GSTSLABRATES.LIST></GSTSLABRATES.LIST></STATEWISEDETAILS.LIST></GSTDETAILS.LIST><LANGUAGENAME.LIST><NAME.LIST TYPE="String"><NAME>Juniour Shirt</NAME></NAME.LIST><LANGUAGEID TYPE="Number"> 1033</LANGUAGEID></LANGUAGENAME.LIST></STOCKITEM>
+Export Stock Group HTTP 200
+Stock Group: 0 records
+Export Unit HTTP 200
+Unit: 2 records
+{"name":"no.","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000eb","numbering_method":"","inventory_capability":"","formal_unit":""}
+{"name":"pcs","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f6","numbering_method":"","inventory_capability":"","formal_unit":""}
+Export Voucher Type HTTP 200
+Voucher Type: 25 records
+{"name":"Attendance","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000004e","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Contra","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000020","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Credit Note","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000028","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Debit Note","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000002a","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Delivery Note","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000030","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Gst Sale","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000fb","numbering_method":"None","inventory_capability":"","formal_unit":""}
+{"name":"Job Work In Order","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000052","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Job Work Out Order","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000054","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Journal","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000026","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Material In","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000058","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Material Out","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000056","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Memorandum","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000003c","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Payment","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000022","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Payroll","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000050","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Physical Stock","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000038","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Purchase","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000002e","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Purchase Order","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000042","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Receipt","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000024","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Receipt Note","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000032","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Rejections In","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000036","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Rejections Out","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000034","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Reversing Journal","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000003e","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Sales","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000002c","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Sales Order","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-00000040","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+{"name":"Stock Journal","guid":"0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-0000003a","numbering_method":"Default","inventory_capability":"","formal_unit":""}
+Export Voucher HTTP 200
+Voucher: 0 records
+Voucher export response: <ENVELOPE>
+ <HEADER>
+  <VERSION>1</VERSION>
+  <STATUS>1</STATUS>
+ </HEADER>
+ <BODY>
+  <DESC>
+   <CMPINFO>
+    <COMPANY>1</COMPANY>
+    <GROUP>0</GROUP>
+    <LEDGER>0</LEDGER>
+    <COSTCATEGORY>0</COSTCATEGORY>
+    <COSTCENTRE>0</COSTCENTRE>
+    <GODOWN>0</GODOWN>
+    <STOCKGROUP>0</STOCKGROUP>
+    <STOCKCATEGORY>0</STOCKCATEGORY>
+    <STOCKITEM>0</STOCKITEM>
+    <VOUCHERTYPE>0</VOUCHERTYPE>
+    <CURRENCY>1</CURRENCY>
+    <UNIT>0</UNIT>
+    <BUDGET>0</BUDGET>
+    <CLIENTRULE>0</CLIENTRULE>
+    <SERVERRULE>0</SERVERRULE>
+    <STATE>0</STATE>
+    <TDSRATE>0</TDSRATE>
+    <TAXCLASSIFICATION>0</TAXCLASSIFICATION>
+    <STCATEGORY>0</STCATEGORY>
+    <DEDUCTEETYPE>0</DEDUCTEETYPE>
+    <ATTENDANCETYPE>0</ATTENDANCETYPE>
+    <FBTCATEGORY>0</FBTCATEGORY>
+    <FBTASSESSEETYPE>0</FBTASSESSEETYPE>
+    <TARIFFCLASSIFICATION>0</TARIFFCLASSIFICATION>
+    <EXCISEDUTYCLASSIFICATION>0</EXCISEDUTYCLASSIFICATION>
+    <SERIALNUMBER>0</SERIALNUMBER>
+    <ADJUSTMENTCLASSIFICATION>0</ADJUSTMENTCLASSIFICATION>
+    <INCOMETAXSLAB>0</INCOMETAXSLAB>
+    <INCOMETAXCLASSIFICATION>0</INCOMETAXCLASSIFICATION>
+    <LBTCLASSIFICATION>0</LBTCLASSIFICATION>
+    <TAXUNIT>0</TAXUNIT>

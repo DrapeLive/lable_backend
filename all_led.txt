@@ -1,0 +1,31 @@
+Cash                 is_cust=False grp_path=Current Assets/Cash-in-Hand
+Dd8                  is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Demo                 is_cust=False grp_path=Capital Account
+Demo 8               is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Demo2                is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar
+Demo3                is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar
+Demo4                is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar
+Demo5                is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Demo6                is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Demo7                is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Demo9                is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Family Weddings      is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar
+Hello                is_cust=False grp_path=Sales Accounts
+Local Sale           is_cust=False grp_path=Sales Accounts
+Muflih               is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar
+Pant                 is_cust=False grp_path=Capital Account
+Poda                 is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Podaaa               is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Pooo                 is_cust=False grp_path=Capital Account
+Profit & Loss A/c    is_cust=False grp_path= Primary
+Psnt1                is_cust=False grp_path=Capital Account
+Saad                 is_cust=False grp_path=Current Liabilities/Sundry Creditors
+Shalu                is_cust=True grp_path=Current Assets/Sundry Debtors
+Tallys               is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Tesst                is_cust=True grp_path=Current Assets/Sundry Debtors
+Test                 is_cust=False grp_path=Capital Account
+Test1                is_cust=True grp_path=Current Assets/Sundry Debtors/Thamilnadu
+Test3                is_cust=True grp_path=Current Assets/Sundry Debtors/Thamilnadu
+Testtt               is_cust=False grp_path=Sales Accounts
+Testtt1              is_cust=True grp_path=Current Assets/Sundry Debtors/Shuhaib
+Trends               is_cust=True grp_path=Current Assets/Sundry Debtors/Nirar

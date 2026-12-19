@@ -1,0 +1,33 @@
+Found 69 test(s).
+Using existing test database for alias 'default'...
+System check identified no issues (0 silenced).
+............../usr/local/lib/python3.12/site-packages/django/core/handlers/base.py:61: UserWarning: No directory at: /app/staticfiles/
+  mw_instance = middleware(adapted_handler)
+Bad Request: /api/orders/invoices/70/
+.Bad Request: /api/orders/invoices/71/
+.Bad Request: /api/orders/invoices/72/
+.Bad Request: /api/orders/invoices/73/
+.Bad Request: /api/orders/invoices/74/
+...Forbidden: /api/orders/invoices/77/
+.Forbidden: /api/tally/connector/invoice-sync/9/report/
+...Forbidden: /api/orders/invoices/81/
+Forbidden: /api/orders/invoices/81/
+..Not Found: /api/tally/connections/462/
+Bad Request: /api/tally/connections/462/
+......Bad Request: /api/tally/invoice-sync/11/retry/
+...Bad Request: /api/orders/
+................Bad Request: /api/tally/sync/dc00b802-cbaa-4806-81f5-3d1cd51ffe43/finalize/
+.Not Found: /api/tally/customer-groups/
+.Bad Request: /api/tally/customer-migration/
+...Bad Request: /api/tally/customer-migration/
+Not Found: /api/tally/customer-migration/
+Forbidden: /api/tally/customer-migration/
+..Conflict: /api/tally/assignments/
+........Bad Request: /api/orders/
+Bad Request: /api/orders/
+..
+----------------------------------------------------------------------
+Ran 69 tests in 10.632s
+
+OK
+Preserving test database for alias 'default'...

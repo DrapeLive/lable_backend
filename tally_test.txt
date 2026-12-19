@@ -1,0 +1,156 @@
+Creating test database for alias 'default'...
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\django\core\handlers\base.py:61: UserWarning: No directory at: C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\backend\staticfiles\
+  mw_instance = middleware(adapted_handler)
+Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+..Forbidden: /api/orders/invoices/1/
+.Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+...Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+.....Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+......Bad Request: /api/tally/connections/1/
+.................Bad Request: /api/tally/invoice-sync/1/retry/
+.Bad Request: /api/tally/invoice-sync/1/retry/
+Bad Request: /api/tally/invoice-sync/1/retry/
+....Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+..Forbidden: /api/orders/invoices/1/
+.Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+...Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+....Bad Request: /api/tally/connections/1/
+......Bad Request: /api/tally/connections/1/
+.....Not Found: /api/tally/accounting/auto-configure/
+Not Found: /api/tally/accounting/auto-configure/
+............Bad Request: /api/orders/
+................Bad Request: /api/tally/sync/011677ec-662e-45cb-8d88-ed5b9db55d5d/finalize/
+.Not Found: /api/tally/customer-groups/
+.Bad Request: /api/tally/customer-migration/
+...Bad Request: /api/tally/customer-migration/
+Not Found: /api/tally/customer-migration/
+Forbidden: /api/tally/customer-migration/
+..Conflict: /api/tally/assignments/
+........Bad Request: /api/orders/
+Bad Request: /api/orders/
+...Bad Request: /api/orders/invoices/1/
+....sssssssss........................Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+.Bad Request: /api/orders/invoices/1/
+...Forbidden: /api/orders/invoices/1/
+.Forbidden: /api/tally/connector/invoice-sync/1/report/
+.Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+...Bad Request: /api/tally/connections/1/
+.Bad Request: /api/tally/connections/1/
+.....Bad Request: /api/tally/connections/1/
+.Forbidden: /api/orders/invoices/1/
+Forbidden: /api/orders/invoices/1/
+..Not Found: /api/tally/connections/1/
+Bad Request: /api/tally/connections/1/
+......Bad Request: /api/tally/connections/1/
+.....Bad Request: /api/tally/invoice-sync/1/retry/
+....Bad Request: /api/tally/connections/1/test-authorization/
+......................Not Found: /api/tally/connector/sync-requests/1/report/
+.Bad Request: /api/tally/connector/sync-requests/1/report/
+.Bad Request: /api/tally/connections/1/
+.Bad Request: /api/orders/1/dispatch/
+..Bad Request: /api/tally/invoice-sync/1/retry/
+...Bad Request: /api/tally/connector/invoice-sync/1/report/
+Bad Request: /api/tally/connector/invoice-sync/1/report/
+Bad Request: /api/tally/connector/invoice-sync/1/report/
+Bad Request: /api/tally/connector/invoice-sync/1/report/
+Bad Request: /api/tally/connector/invoice-sync/1/report/
+..Bad Request: /api/orders/order-items/1/
+Bad Request: /api/orders/order-items/1/
+Bad Request: /api/orders/1/dispatch/
+Forbidden: /api/orders/1/dispatch/
+...Bad Request: /api/tally/connector/invoice-sync/1/report/
+.Not Found: /api/tally/connections/2/
+.......Forbidden: /api/tally/registration-keys/
+.......Unauthorized: /api/tally/groups/
+.Forbidden: /api/tally/groups/
+......Unauthorized: /api/tally/sync-runs/
+...Bad Request: /api/tally/agents/register/
+.Bad Request: /api/tally/agents/register/
+..Bad Request: /api/tally/agents/register/
+.Bad Request: /api/tally/agents/register/
+.Bad Request: /api/tally/sync/start/
+.Unauthorized: /api/tally/sync/start/
+.Unauthorized: /api/tally/sync/start/
+......Bad Request: /api/tally/ledgers/1/link/
+.Not Found: /api/tally/invoice-sync/999999/test-import/
+.Bad Request: /api/tally/invoice-sync/999999/test-import/
+......Bad Request: /api/tally/sync/096a71b6-955e-4766-867a-e4054053b397/finalize/
+..Bad Request: /api/tally/sync/8234d2c6-abda-44a8-afb5-0680d2403bfe/finalize/
+.....Not Found: /api/tally/assignments/
+Forbidden: /api/tally/assignments/
+..Not Found: /api/tally/assignments/
+..Bad Request: /api/tally/sync/start/
+..Bad Request: /api/tally/sync/start/
+............Not Found: /api/tally/customer-mapping/
+.Bad Request: /api/tally/connector/ledger-sync/1/report/
+Bad Request: /api/tally/connector/ledger-sync/1/report/
+..Bad Request: /api/tally/ledger-sync/1/approve/
+.Bad Request: /api/tally/ledger-sync/1/retry/
+.Bad Request: /api/tally/ledger-sync/
+..Bad Request: /api/tally/connector/ledger-sync/1/report/
+Bad Request: /api/tally/connector/ledger-sync/1/report/
+Not Found: /api/tally/connector/ledger-sync/1/report/
+.......Conflict: /api/tally/sync/start/
+...Conflict: /api/tally/sync/start/
+.....Bad Request: /api/tally/stock-master-configurations/2/verify/
+..Bad Request: /api/tally/stock-master-configurations/
+.Bad Request: /api/tally/sync/start/
+.Conflict: /api/tally/sync/47bb9ea3-4d1c-46c1-853f-89b74b926b4f/ledgers/
+.Bad Request: /api/tally/sync/987ea9a7-6fc3-4dfa-ad40-544880926733/finalize/
+.....Conflict: /api/tally/sync/start/
+...Internal Server Error: /api/tally/sync/7060fa94-51b2-42c4-803c-785b8d9dfc20/finalize/
+...Unauthorized: /api/tally/connector/context/
+Unauthorized: /api/tally/connector/context/
+Unauthorized: /api/tally/connector/context/
+.Forbidden: /api/tally/connector-keys/
+..Bad Request: /api/tally/sync/start/
+Not Found: /api/tally/sync/8166cbcb-96ca-41be-9a24-b7efefcfe10c/finalize/
+.Not Found: /api/tally/connector-keys/1/revoke/
+Not Found: /api/tally/connector-keys/1/rotate/
+.Unauthorized: /api/tally/connector/context/
+.Not Found: /api/tally/customer-mapping/auto-match/
+.......Not Found: /api/tally/ledgers/1/link/
+...Bad Request: /api/tally/sync/58757981-507a-475e-9cf1-f8de6c592db3/ledgers/
+..Conflict: /api/tally/sync/a6e0d02d-91b8-4c75-a403-e76b249e4b3b/ledgers/
+...Bad Request: /api/tally/sync/12becbe8-da40-40f6-8035-dcb6443b8f9c/finalize/
+.ss
+----------------------------------------------------------------------
+Ran 361 tests in 915.786s
+
+OK (skipped=11)
+Destroying test database for alias 'default'...
+Found 361 test(s).
+System check identified no issues (0 silenced).
+Snapshot keys: ['invoice_id', 'invoice_number', 'dispatch_order_id', 'original_order_id', 'invoice_date', 'approved_at', 'approval_id', 'customer_id', 'customer_name', 'customer_gstin', 'ledger_id', 'ledger_name', 'connection_id', 'grouped_lines', 'items', 'subtotal', 'discount', 'tax', 'tax_allocations', 'rule_snapshot', 'rule_diagnostics', 'tax_configuration_present', 'total', 'dispatched_at', 'external_reference', 'idempotency_key', 'invoice_representation', 'sync_intent', 'accounting_config', 'tally_company_name', 'tally_company_identifier', 'tally_company_guid', 'customer_gst_registration_type', 'customer_pan', 'customer_state', 'customer_state_code', 'customer_country', 'supplier_state', 'supplier_state_code', 'supplier_gstin', 'supply_classification', 'gst_treatment', 'place_of_supply', 'place_of_supply_code']
+customer_gst_registration_type: CONSUMER
+gst_treatment: ''
+customer_state_code: 27
+place_of_supply_code: 27
+customer_gstin: ''
+Validation errors for CONSUMER customer: []
+Job status: QUEUED
+Approval response status: 400
+Approval response data: {'invoice': [ErrorDetail(string='company_identity_not_verified', code='invalid'), ErrorDetail(string='tax_ledger_missing_name', code='invalid'), ErrorDetail(string='stock_mapping_incomplete', code='invalid')], 'details': [{'code': ErrorDetail(string='company_identity_not_verified', code='invalid'), 'message': ErrorDetail(string='Tally company identity has not been verified.', code='invalid'), 'severity': ErrorDetail(string='error', code='invalid'), 'action': ErrorDetail(string='Verify the connected Tally company before using this configuration.', code='invalid'), 'invoice_blocking': ErrorDetail(string='True', code='invalid')}, {'code': ErrorDetail(string='tax_ledger_missing_name', code='invalid'), 'message': ErrorDetail(string='Every tax ledger must reference an imported ledger ID.', code='invalid'), 'severity': ErrorDetail(string='error', code='invalid'), 'action': ErrorDetail(string='Select an imported GST ledger.', code='invalid'), 'invoice_blocking': ErrorDetail(string='True', code='invalid')}, {'code': ErrorDetail(string='stock_mapping_incomplete', code='invalid'), 'message': ErrorDetail(string='One or more lines lack verified stock master, HSN, or unit.', code='invalid'), 'severity': ErrorDetail(string='error', code='invalid'), 'action': ErrorDetail(string='Verify stock master mappings for all lines.', code='invalid'), 'invoice_blocking': ErrorDetail(string='True', code='invalid')}]}
+Customer tally_ledger_id: None
+Lookup result: Imported Customer 2
+Customer tally_ledger_id: None
+Ledger customer id: 1
+Lookup result: Legacy Customer
+Validation errors for REGULAR customer: []

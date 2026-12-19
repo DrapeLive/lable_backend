@@ -1,0 +1,214 @@
+# Phase 4C.1 — Invoice Readiness Audit
+**Date:** 2026-11-08
+**Scope:** Company 1 (XL APPARALS), Connection 2 (Stock_flow)
+
+## 1. Environment Identity
+
+| ID | Name |
+| 1 | XL APPARALS |
+| 2 | BN CLOTHING |
+| 3 | test |
+
+### Connections
+
+| ID | External ID | Name | Status | Config | AutoInvoice | VerifiedID |
+|---|---|---|---|---|---|---|
+| 1 | xlapparals |  | PENDING | ['tax_ledgers', 'voucher_mode', 'party_ledger_required'] | False |  |
+| 2 | Stock_flow | Stock_flow | CONNECTED | ['unit', 'tax_ledgers', 'sales_ledger', 'voucher_mode', 'voucher_type', 'supplier_state', 'supplier_state_code', 'party_ledger_required'] | False | Stock_flow |
+
+### Accounting Config for Connection 2
+- party_ledger_required: True
+- sales_ledger: Trends
+- supplier_state: Kerala
+- supplier_state_code: 32
+- tax_ledgers: []
+- unit: pcs
+- voucher_mode: INVENTORY
+- voucher_type: Sales
+
+## 2. Write Gate Status
+
+| Gate | Value |
+|------|-------|
+| TALLY_OUTBOUND_WRITES_ENABLED | OFF ✅ |
+| TALLY_LEDGER_WRITES_ENABLED | OFF ✅ |
+| TALLY_INVOICE_WRITES_ENABLED | OFF ✅ |
+| TALLY_TEST_IMPORT_ENABLED | OFF ✅ |
+
+## 3. Ledgers (connection 2)
+
+- Total ledgers: 31
+- Sales/Income ledgers (non-customer): 11
+- Customer ledgers: 20
+- GST ledgers (with gstin): 2
+
+GST ledger names:
+  Family Weddings (external: 0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000ef, gstin: ABCDE1234F)
+  Trends (external: 0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f1, gstin: 32AAAFX2362C1ZP)
+
+## 4. Imported Voucher Types
+
+Total voucher types: 24
+
+| PK | Name | Inventory? | Numbering Method |
+|----|------|------------|------------------|
+| 1 | Attendance | None | Default |
+| 2 | Contra | None | Default |
+| 3 | Credit Note | None | Default |
+| 4 | Debit Note | None | Default |
+| 5 | Delivery Note | None | Default |
+| 6 | Job Work In Order | None | Default |
+| 7 | Job Work Out Order | None | Default |
+| 8 | Journal | None | Default |
+| 9 | Material In | None | Default |
+| 10 | Material Out | None | Default |
+| 11 | Memorandum | None | Default |
+| 12 | Payment | None | Default |
+| 13 | Payroll | None | Default |
+| 14 | Physical Stock | None | Default |
+| 15 | Purchase | None | Default |
+| 16 | Purchase Order | None | Default |
+| 17 | Receipt | None | Default |
+| 18 | Receipt Note | None | Default |
+| 19 | Rejections In | None | Default |
+| 20 | Rejections Out | None | Default |
+| 21 | Reversing Journal | None | Default |
+| 22 | Sales | None | Default |
+| 23 | Sales Order | None | Default |
+| 24 | Stock Journal | None | Default |
+
+## 5. Units of Measure
+
+Total units: 2
+  1: no. ()
+  2: pcs ()
+
+## 6. Tally Stock Masters & Mappings
+
+- Total TallyStockMaster: 5
+- Missing HSN: 5
+- Missing Unit: 3
+
+### Items with Tally stock master linkage
+
+Total mapped items (conn 2): 0
+
+## 7. Customer GST State Summary (company 1, conn 2)
+
+| Metric | Count |
+|--------|-------|
+| Total TALLY customers | 20 |
+| Valid GST state | 19 |
+| Missing/invalid GST state | 1 |
+
+Customer with invalid state:
+  #1567 (Trends): state="kerela" code="32" pos="" gstin=32AAAFX2...
+
+## 8. Orders (company 1 customers)
+
+Total orders: 6
+
+| Order ID | Status | Customer | Created |
+|----------|--------|----------|---------|
+| 752 | DISPATCHED | 1569 | 2026-11-07 |
+| 751 | DISPATCHED | 1567 | 2026-11-07 |
+| 749 | DISPATCHED | 1567 | 2026-11-04 |
+| 748 | DISPATCHED | 1567 | 2026-11-04 |
+| 747 | DISPATCHED | 1567 | 2026-11-03 |
+| 744 | DISPATCHED | 1567 | 2026-11-03 |
+
+### Selected test order
+**Order ID:** 752
+**Status:** DISPATCHED
+**Customer:** 1569 | name=Tallys | state=Kerala | pos_code=32 | gst_reg=REGULAR
+
+#### Items
+| Item | Name | Qty | Price | Line Total | HSN | UOM |
+|------|------|-----|-------|------------|-----|-----|
+| 656 | 1737 | 1 | 360.00 | 360.00 | - | - |
+
+## 9. Accounting Configuration Readiness Diagnostics
+
+{
+  "ready": false,
+  "issues": [
+    {
+      "code": "voucher_inventory_capability_unverified",
+      "message": "Tally did not report whether voucher type 'Sales' is an inventory voucher.",
+      "severity": "warning",
+      "action": "Confirm the voucher type is inventory-capable in Tally.",
+      "invoice_blocking": false
+    },
+    {
+      "code": "voucher_numbering_unverified",
+      "message": "Voucher type 'Sales' must use automatic invoice numbering.",
+      "severity": "error",
+      "action": "Re-import Tally voucher types after confirming automatic numbering.",
+      "invoice_blocking": true
+    },
+    {
+      "code": "sales_ledger_classification_invalid",
+      "message": "Sales ledger 'Trends' is not under a Sales or income ledger group.",
+      "severity": "error",
+      "action": "Select a sales ledger classified under Sales accounts.",
+      "invoice_blocking": true
+    },
+    {
+      "code": "stock_mapping_coverage",
+      "message": "5 of 5 imported Tally stock masters have no verified mapping.",
+      "severity": "warning",
+      "action": "Verify stock master mappings before syncing inventory invoices.",
+      "invoice_blocking": false
+    },
+    {
+      "code": "stock_item_hsn_missing",
+      "message": "5 imported Tally stock masters have no HSN/SAC code.",
+      "severity": "warning",
+      "action": "Enter HSN codes in Tally and re-import stock masters.",
+      "invoice_blocking": false
+    },
+    {
+      "code": "stock_item_unit_missing",
+      "message": "3 imported Tally stock masters have no base unit.",
+      "severity": "warning",
+      "action": "Fix base units in Tally and re-import stock masters.",
+      "invoice_blocking": false
+    },
+    {
+      "code": "stock_balance_unknown",
+      "message": "Tally did not report a closing balance for 4 stock masters.",
+      "severity": "info",
+      "action": "Confirm opening/closing balances in Tally; not required for invoice sync.",
+      "invoice_blocking": false
+    },
+    {
+      "code": "tax_ledgers_missing",
+      "message": "No tax ledgers are configured. This is allowed only for exempt, nil, or non-GST supplies.",
+      "severity": "warning",
+      "action": "Add CGST/SGST or IGST tax ledgers when GST applies.",
+      "invoice_blocking": false
+    }
+  ]
+}
+
+## 10. Invoice Readiness Diagnostics
+
+ERROR: 'Order' object has no attribute 'approved_tally_snapshot'
+Traceback (most recent call last):
+  File "/app/phase4c1_audit.py", line 201, in <module>
+    r_inv = invoice_readiness(test_order, conn2)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/apps/tally/services.py", line 677, in invoice_readiness
+    snapshot = _outbound_invoice_snapshot(invoice, connection, ledger)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/apps/tally/services.py", line 195, in _outbound_invoice_snapshot
+    if invoice.approved_tally_snapshot:
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'Order' object has no attribute 'approved_tally_snapshot'
+
+
+## 11. Job Counts
+
+- TallySyncRun: 105
+- TallyInvoiceSyncJob: 0
+- TallyLedgerSyncJob: 0

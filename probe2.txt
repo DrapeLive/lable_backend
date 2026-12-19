@@ -1,0 +1,17 @@
+Invoice 10 status=AWAITING_REVIEW dispatched_at=2026-11-07 10:14:52.906899+00:00
+Order 752 customer=Tallys
+  OI 7756 item=1737 qty=1 price=360.00
+
+=== Invoice readiness ===
+ready: False
+  [error] voucher_numbering_unverified: Voucher type 'Sales' must use automatic invoice numbering. -> Re-import Tally voucher types after confirming automatic numbering.
+  [error] sales_ledger_classification_invalid: Sales ledger 'Trends' is not under a Sales or income ledger group. -> Select a sales ledger classified under Sales accounts.
+  [error] customer_ledger_missing: Customer is not linked to a Tally ledger. -> Create or link a Tally ledger for this customer.
+  [error] intra_state_cgst_sgst: Intra-state supply requires CGST/SGST ledgers. -> Add CGST and SGST tax ledgers.
+  [error] stock_mapping_incomplete: One or more lines lack verified stock master, HSN, or unit. -> Verify stock master mappings for all lines.
+  [warning] voucher_inventory_capability_unverified: Tally did not report whether voucher type 'Sales' is an inventory voucher. -> Confirm the voucher type is inventory-capable in Tally.
+  [warning] stock_mapping_coverage: 5 of 5 imported Tally stock masters have no verified mapping. -> Verify stock master mappings before syncing inventory invoices.
+  [warning] stock_item_hsn_missing: 5 imported Tally stock masters have no HSN/SAC code. -> Enter HSN codes in Tally and re-import stock masters.
+  [warning] stock_item_unit_missing: 3 imported Tally stock masters have no base unit. -> Fix base units in Tally and re-import stock masters.
+  [info] stock_balance_unknown: Tally did not report a closing balance for 4 stock masters. -> Confirm opening/closing balances in Tally; not required for invoice sync.
+  [warning] tax_ledgers_missing: No tax ledgers are configured. This is allowed only for exempt, nil, or non-GST supplies. -> Add CGST/SGST or IGST tax ledgers when GST applies.

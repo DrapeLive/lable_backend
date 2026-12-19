@@ -1,0 +1,64 @@
+Found 25 test(s).
+Using existing test database for alias 'default' ('test_postgres')...
+Operations to perform:
+  Synchronize unmigrated apps: channels, corsheaders, daphne, dashboard, django_extensions, drf_spectacular, messages, rest_framework, rest_framework_simplejwt, staticfiles
+  Apply all migrations: accounts, admin, agents, auth, business, contenttypes, customers, django_rest_passwordreset, items, notification, orders, sessions, sync, tally, transports
+Synchronizing apps without migrations:
+  Creating tables...
+    Running deferred SQL...
+Running migrations:
+  No migrations to apply.
+System check identified no issues (0 silenced).
+test_approval_blocked_by_missing_gst_state (apps.tally.test_approval.ApprovalReadinessTests.test_approval_blocked_by_missing_gst_state)
+Missing supplier state code blocks approval. ... /usr/local/lib/python3.12/site-packages/django/core/handlers/base.py:61: UserWarning: No directory at: /app/staticfiles/
+  mw_instance = middleware(adapted_handler)
+Bad Request: /api/orders/invoices/12/
+ok
+test_approval_blocked_by_missing_numbering_method (apps.tally.test_approval.ApprovalReadinessTests.test_approval_blocked_by_missing_numbering_method)
+Voucher type without numbering method blocks. ... Bad Request: /api/orders/invoices/13/
+ok
+test_approval_blocked_by_missing_stock_verification (apps.tally.test_approval.ApprovalReadinessTests.test_approval_blocked_by_missing_stock_verification)
+Invoice with unverified stock mapping is blocked. ... Bad Request: /api/orders/invoices/14/
+ok
+test_approval_blocked_by_non_inventory_voucher (apps.tally.test_approval.ApprovalReadinessTests.test_approval_blocked_by_non_inventory_voucher)
+Voucher type not marked inventory blocks. ... Bad Request: /api/orders/invoices/15/
+ok
+test_approval_blocked_by_sales_ledger_not_sales_group (apps.tally.test_approval.ApprovalReadinessTests.test_approval_blocked_by_sales_ledger_not_sales_group)
+Sales ledger under non-sales group blocks. ... Bad Request: /api/orders/invoices/16/
+ok
+test_approval_succeeds_with_valid_config (apps.tally.test_approval.ApprovalReadinessTests.test_approval_succeeds_with_valid_config)
+Fully configured connection allows approval. ... ok
+test_approval_tenant_isolation (apps.tally.test_approval.ApprovalReadinessTests.test_approval_tenant_isolation)
+Admin of other company cannot approve invoice (currently returns 400). ... Forbidden: /api/orders/invoices/18/
+ok
+test_cross_tenant_stock_mapping_from_other_connection_ignored (apps.tally.test_approval.ApprovalReadinessTests.test_cross_tenant_stock_mapping_from_other_connection_ignored)
+Cross-tenant mapping (other connection's config) is ignored, falls back to MAPPING_REQUIRED. ... ok
+test_cross_tenant_stock_mapping_rejected (apps.tally.test_approval.ApprovalReadinessTests.test_cross_tenant_stock_mapping_rejected)
+Stock mappings from another connection are not used for invoice lines. ... ok
+test_invoice_number_shows_pending_before_verified (apps.tally.test_approval.ApprovalReadinessTests.test_invoice_number_shows_pending_before_verified)
+Official Tally invoice number is pending until synced and verified. ... ok
+test_readiness_endpoint_refresh (apps.tally.test_approval.ApprovalReadinessTests.test_readiness_endpoint_refresh)
+Accounting readiness endpoint returns issues and refresh works. ... ok
+test_unrelated_unmapped_stock_masters_do_not_block_valid_invoice (apps.tally.test_approval.ApprovalReadinessTests.test_unrelated_unmapped_stock_masters_do_not_block_valid_invoice)
+Valid invoice passes even when unrelated Tally stock masters have no mapping. ... ok
+test_ambiguous_sales_ledger_is_not_guessed (apps.tally.test_auto_config.AutoAccountingConfigTests.test_ambiguous_sales_ledger_is_not_guessed) ... ok
+test_auto_configure_endpoint_is_tenant_scoped (apps.tally.test_auto_config.AutoAccountingConfigTests.test_auto_configure_endpoint_is_tenant_scoped) ... Not Found: /api/tally/accounting/auto-configure/
+Not Found: /api/tally/accounting/auto-configure/
+ok
+test_manual_values_are_preserved (apps.tally.test_auto_config.AutoAccountingConfigTests.test_manual_values_are_preserved) ... ok
+test_missing_supplier_state_requires_review (apps.tally.test_auto_config.AutoAccountingConfigTests.test_missing_supplier_state_requires_review) ... ok
+test_refresh_keeps_state_when_masters_intact (apps.tally.test_auto_config.AutoAccountingConfigTests.test_refresh_keeps_state_when_masters_intact) ... ok
+test_refresh_marks_stale_when_masters_disappear (apps.tally.test_auto_config.AutoAccountingConfigTests.test_refresh_marks_stale_when_masters_disappear) ... ok
+test_unique_masters_are_auto_configured (apps.tally.test_auto_config.AutoAccountingConfigTests.test_unique_masters_are_auto_configured) ... ok
+test_category_configs_created_and_matched (apps.tally.test_auto_config.CategoryStockMappingTests.test_category_configs_created_and_matched) ... ok
+test_master_without_hsn_is_not_applied (apps.tally.test_auto_config.CategoryStockMappingTests.test_master_without_hsn_is_not_applied) ... ok
+test_other_company_items_are_ignored (apps.tally.test_auto_config.CategoryStockMappingTests.test_other_company_items_are_ignored) ... ok
+test_second_run_does_not_duplicate_configs (apps.tally.test_auto_config.CategoryStockMappingTests.test_second_run_does_not_duplicate_configs) ... ok
+test_different_rates_stay_separate (apps.tally.test_auto_config.GroupedLineTraceabilityTests.test_different_rates_stay_separate) ... ok
+test_same_rate_same_master_merges_designs_and_keeps_traceability (apps.tally.test_auto_config.GroupedLineTraceabilityTests.test_same_rate_same_master_merges_designs_and_keeps_traceability) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 23.827s
+
+OK
+Preserving test database for alias 'default' ('test_postgres')...
