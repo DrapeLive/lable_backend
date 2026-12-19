@@ -1,0 +1,43 @@
+
+## SaaS rollout
+
+Run the Django migrations before starting updated web and Celery processes.
+Deploy the standalone console in `../lable_superadmin` alongside this release.
+Sign in with a Django superuser account. Set `PLATFORM_CONSOLE_ORIGIN` to the
+console's public origin and point the console's `DJANGO_API_URL` at this backend.
+The retired Django `/super-admin/` URLs return 404. Company invitations continue
+to use the configured SMTP account and Django's `/invite/` password setup pages.
+
+The manual INR ledger starts empty. Record payments already received outside
+Stock Flow, with an optional dated renewal. Refund and correction entries leave
+subscription access unchanged. Keep the previous backend release available
+for rollback and apply database migrations before starting the Next.js release.
+
+The subscription migration assigns existing companies to Diamond. Companies
+created in the console start on Free. Plan quotas take effect server-side.
+
+Deploy the compatible backend before releasing the matching Flutter builds.
+Point both builds at the intended API environment. Update both apps before
+migrating a company to the range protocol.
+
+1. Restore a recent production backup into staging.
+2. Run `python manage.py migrate_size_charts --company COMPANY_ID` to check
+   the company's inventory and order reservations. Reconcile any reported
+   conflicts in staging before attempting a production migration.
+3. Pause writes and take a verified backup for the cutover. Run the same
+   command with `--apply`. The command converts the company's catalogue and
+   enables its new size protocol. Clients send `X-StockFlow-Size-Protocol: 1`.
+4. Verify item stock, QR order placement, cancellation, and shipment totals
+   against the pre-cutover records, then resume operations.
+5. Preserve the backup and rehearse restoration before removing tracked
+   legacy database exports from the repository.
+
+To enable WhatsApp, provision the company's sender in `WHATSAPP_SENDERS`,
+set the verification and app credentials, and configure the sender and
+approved order templates in the Admin App. Select templates with one body
+parameter for the order reference. The webhook is
+`/api/notification/whatsapp/webhook/`. Start Celery worker and beat for
+delivery. Customer consent and an international phone number are required.
+
+A real PostgreSQL instance is required for testing production migrations
+and concurrent reservation and subscription writes.

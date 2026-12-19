@@ -16,7 +16,8 @@ class Item(models.Model):
 
     price = models.DecimalField(max_digits=10, decimal_places=2)
 
-    type = models.CharField(max_length=10, choices=TYPE_CHOICES, default="NONE")
+    type = models.CharField(max_length=60, default="NONE")
+    item_type = models.ForeignKey("ItemType", null=True, blank=True, on_delete=models.PROTECT)
 
     brand = models.ForeignKey(
         "business.Brand",
@@ -68,7 +69,7 @@ class ItemVariantSize(models.Model):
         ItemVariant, related_name="sizes", on_delete=models.CASCADE
     )
 
-    size = models.CharField(max_length=10, choices=SIZE_CHOICES)
+    size = models.CharField(max_length=60)
 
     stock = models.PositiveIntegerField(default=0)
 
@@ -84,11 +85,63 @@ class ItemVariantSize(models.Model):
 
 
 class ItemCategory(models.Model):
-    name = models.CharField(max_length=100, unique=True)
+    brand = models.ForeignKey("business.Brand", null=True, on_delete=models.PROTECT)
+    name = models.CharField(max_length=100)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["brand", "name"], name="tenant_item_category_name"),
+        ]
 
     def __str__(self):
         return self.name
+
+
+class ItemType(models.Model):
+    brand = models.ForeignKey("business.Brand", on_delete=models.PROTECT, related_name="item_types")
+    code = models.SlugField(max_length=60)
+    name = models.CharField(max_length=100)
+    sizes = models.JSONField(default=list)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["brand", "code"], name="tenant_item_type_code"),
+        ]
+
+
+class SizeRange(models.Model):
+    class Use(models.TextChoices):
+        ITEM = "item", "Item creation"
+        ORDER = "order", "Order creation"
+
+    item_type = models.ForeignKey(ItemType, related_name="ranges", on_delete=models.PROTECT)
+    use = models.CharField(max_length=5, choices=Use.choices)
+    label = models.CharField(max_length=80)
+    members = models.JSONField()
+    position = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["item_type", "use", "label"], condition=models.Q(is_active=True),
+                name="one_active_size_range_label",
+            ),
+        ]
+
+
+class StockAdjustment(models.Model):
+    variant = models.ForeignKey(ItemVariant, on_delete=models.CASCADE)
+    operation = models.UUIDField()
+    size_range = models.ForeignKey(SizeRange, on_delete=models.PROTECT)
+    quantity = models.IntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["variant", "operation"], name="unique_stock_adjustment"),
+        ]

@@ -62,7 +62,7 @@ class LoginView(APIView):
 
         user = serializer.validated_data["user"]
 
-        if user is None or (test_brand is not None and (
+        if user is None or (user.brand_id and not user.is_superuser and not user.brand.is_active) or (test_brand is not None and (
             user.is_superuser or user.brand_id != test_brand or user.role not in {"ADMIN", "AGENT"}
         )):
             return Response(
@@ -297,3 +297,23 @@ class VerifyPinView(APIView):
         if pin_error:
             return pin_error
         return Response({"ok": True})
+
+
+class SetOperatorPinView(APIView):
+    def put(self, request):
+        from re import fullmatch
+
+        from .permissions import OPERATOR_ROLES
+
+        user = request.user
+        if not user.is_authenticated or not user.brand_id or user.role not in OPERATOR_ROLES:
+            return Response({"detail": "Company staff access is required."}, status=403)
+        pin = request.data.get("pin")
+        password = request.data.get("password")
+        if not isinstance(pin, str) or not fullmatch(r"[0-9]{6}", pin):
+            return Response({"pin": "Enter a six-digit security PIN."}, status=400)
+        if not isinstance(password, str) or not user.check_password(password):
+            return Response({"password": "The account password is incorrect."}, status=400)
+        user.set_pin(pin)
+        user.save(update_fields=["pin"])
+        return Response(status=204)

@@ -7,14 +7,15 @@ from django.db import models
 
 
 class User(AbstractUser):
-    ROLE_CHOICES = (("ADMIN", "Admin"), ("AGENT", "Agent"))
+    ROLE_CHOICES = (("SUPER_ADMIN", "Super admin"), ("ADMIN", "Admin"),
+                    ("SUB_ADMIN", "Sub-admin"), ("AGENT", "Agent"))
     BUSINESS_CHOICES = (
         ("gents", "Gents"),
         ("kids", "Kids"),
     )
 
     email = models.EmailField(unique=True)
-    role = models.CharField(max_length=10, choices=ROLE_CHOICES, blank=True)
+    role = models.CharField(max_length=11, choices=ROLE_CHOICES, blank=True)
     business = models.CharField(max_length=10, choices=BUSINESS_CHOICES, blank=True)
     brand = models.ForeignKey(
         "business.Brand",
@@ -34,7 +35,7 @@ class User(AbstractUser):
 
     def save(self, *args, **kwargs):
         if self.is_superuser:
-            self.role = "ADMIN"
+            self.role = "SUPER_ADMIN"
         super().save(*args, **kwargs)
 
     def __str__(self):

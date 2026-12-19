@@ -8,7 +8,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Exists, OuterRef, Subquery
+from django.db.models import Q, Exists, OuterRef, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
@@ -132,7 +132,7 @@ def _load_operating_context(brand_id):
 def actor_context(actor, *, brand_id=None):
     if not actor.is_authenticated or not actor.is_active:
         return operating_context(None)
-    if brand_id is not None and brand_id != actor.brand_id and not (actor.role == "ADMIN" and actor.is_superuser):
+    if brand_id is not None and brand_id != actor.brand_id and not actor.is_superuser:
         return operating_context(None)
     return replace(operating_context(brand_id if brand_id is not None else actor.brand_id), actor_id=actor.pk)
 
@@ -140,7 +140,7 @@ def actor_context(actor, *, brand_id=None):
 def platform_legacy(queryset, brand_paths):
     """Preserve existing platform-admin access to pre-cutover records only."""
     managed = CommercialDataset.objects.filter(status__in=("ACTIVE", "ARCHIVED")).values("brand_id")
-    recorded = Brand.objects.filter(first_managed_at__isnull=False).values("pk")
+    recorded = Brand.objects.filter(Q(first_managed_at__isnull=False) | Q(range_protocol_required=True)).values("pk")
     for path in brand_paths:
         queryset = queryset.exclude(**{f"{path}__in": managed}).exclude(**{f"{path}__in": recorded})
     return queryset.filter(dataset_id__isnull=True)

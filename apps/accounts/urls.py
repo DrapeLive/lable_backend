@@ -9,6 +9,7 @@ from .views import (
     ProfileView,
     RefreshSessionView,
     ResetPasswordView,
+    SetOperatorPinView,
     VerifyPinView,
 )
 
@@ -21,5 +22,6 @@ urlpatterns = [
     path("profile/", ProfileView.as_view(), name="profile"),
     path("forgot-password/", ForgotPasswordView.as_view(), name="forgot-password"),
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
+    path("security-pin/", SetOperatorPinView.as_view(), name="security-pin"),
     path("verify-pin/", VerifyPinView.as_view(), name="verify-pin"),
 ]

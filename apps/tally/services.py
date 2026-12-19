@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
+from apps.business.subscriptions import feature_enabled, require_feature
 from apps.business.datasets import commercial_operation, operating_context
 
 from .diagnostics import diagnostic
@@ -248,12 +249,12 @@ def _resolve_invoice_tax_rules(connection, lines, supplier_code, place_of_supply
 
 def dispatch_invoice_items(selected_lines, *, quantities_in_pieces=False):
     """Project dispatched sets or invoice pieces at the original per-piece price."""
-    from apps.orders.utils import get_piece_count
+    from apps.orders.utils import line_piece_count
 
     items = []
     subtotal = Decimal("0")
     for item, quantity in selected_lines:
-        pieces = 1 if quantities_in_pieces else get_piece_count(item.size_group, item.item_type or "gents")
+        pieces = 1 if quantities_in_pieces else line_piece_count(item)
         line_total = Decimal(item.item_price) * quantity * pieces
         subtotal += line_total
         items.append(
@@ -2708,6 +2709,8 @@ def ledger_snapshot_digest(snapshot):
 
 def enqueue_ledger_sync_job(customer, requested_by=None, connection=None):
     brand_id = customer.company_id or (customer.agent.user.brand_id if customer.agent_id else None)
+    if not feature_enabled(brand_id, "tally"):
+        return None
     with commercial_operation(brand_id) as context:
         if context.mode != "TALLY" or not context.available or customer.dataset_id != context.dataset_id:
             return None
@@ -3348,6 +3351,7 @@ def start_sync(connection, agent, data):
     from apps.sync.events import defer_publication_changes
 
     with commercial_operation(connection.company_id, lane="accounting"), defer_publication_changes(connection.company_id):
+        require_feature(connection.company_id, "tally")
         sweep_stale_runs(brand_id=connection.company_id)
         connection = TallyCompanyConnection.objects.select_for_update(no_key=True).get(
             pk=connection.pk

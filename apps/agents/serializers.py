@@ -3,8 +3,10 @@ from collections import defaultdict
 from django.contrib.auth.hashers import make_password
 from rest_framework import serializers
 
+from apps.items.media import variant_media_url
 from apps.accounts.models import User
 from apps.items.models import Item, ItemVariant
+from apps.items.size_charts import variant_ranges
 
 from .models import Agent, AgentItem
 
@@ -17,7 +19,9 @@ class VariantSizeRangeSerializer(serializers.Serializer):
 class VariantColorSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     image = serializers.CharField(allow_null=True)
-    size_ranges = VariantSizeRangeSerializer(many=True)
+    size_ranges = VariantSizeRangeSerializer(many=True, required=False)
+    item_creation_sizes = serializers.ListField(required=False)
+    order_creation_sizes = serializers.ListField(required=False)
     qr_code = serializers.CharField(allow_null=True)
     created_at = serializers.CharField(allow_null=True)
     display_order = serializers.CharField(allow_null=True)
@@ -33,7 +37,7 @@ class AgentItemListSerializer(serializers.Serializer):
     @staticmethod
     def get_image_url(image_obj, request=None):
         if request and image_obj:
-            return request.build_absolute_uri(image_obj.url)
+            return variant_media_url(request, image_obj.url)
         elif image_obj:
             return image_obj.url
         return None
@@ -49,9 +53,9 @@ class AgentItemListSerializer(serializers.Serializer):
                     "id": variant.id,
                     "image": cls.get_image_url(variant.image, request),
                     "qr_code": str(variant.qr_code),
-                    "size_ranges": [
-                        {"size_range": s.size, "stock": s.stock} for s in sizes
-                    ],
+                    **(variant_ranges(variant) if item.item_type_id else {
+                        "size_ranges": [{"size_range": s.size, "stock": s.stock} for s in sizes]
+                    }),
                     "created_at": ai.created_at.isoformat(),
                     "display_order": variant.display_order,
                 }
@@ -143,7 +147,7 @@ class AgentSerializer(serializers.ModelSerializer):
         qs = (
             obj.assigned_items.select_related("variant__item")
             .prefetch_related("variant__sizes")
-            .filter(variant__item__is_deleted=False)
+            .filter(variant__item__is_deleted=False, variant__item__brand_id=obj.user.brand_id)
             .order_by("-created_at")
         )
         item_groups = defaultdict(list)

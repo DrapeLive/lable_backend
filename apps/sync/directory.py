@@ -5,11 +5,11 @@ from django.db.models.functions import Coalesce, Lower, NullIf, Replace
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
-from apps.accounts.permissions import admin_business
+from apps.accounts.permissions import OPERATOR_ROLES, admin_business
 from apps.agents.models import Agent
 from apps.business.datasets import actor_context
 from apps.orders.serializers import OrderSerializer
-from apps.orders.utils import get_piece_count
+from apps.orders.utils import line_piece_count
 from apps.orders.views import readable_orders, recent_orders, tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 from apps.tally.models import TallyMasterCheckpoint
@@ -24,7 +24,7 @@ from .visibility import visible_changes
 def _workspace_projection(request, agent, limit, entity, queryset, serialize):
     user = request.user
     company = user.brand_id
-    if not company or user.role not in ("ADMIN", "AGENT") or (user.role == "AGENT" and not agent):
+    if not company or user.role not in (*OPERATOR_ROLES, "AGENT") or (user.role == "AGENT" and not agent):
         raise PermissionDenied("This synchronization projection is unavailable for your account.")
     context = actor_context(user).require()
     workspace = context.event_scope
@@ -75,7 +75,7 @@ def customer_directory(request, agent, limit):
 
 
 def agent_directory(request, agent, limit):
-    if request.user.role != "ADMIN":
+    if request.user.role not in OPERATOR_ROLES:
         raise PermissionDenied("Only an administrator can synchronize the agent directory.")
 
     def serialize(agents, count):
@@ -90,7 +90,7 @@ def agent_directory(request, agent, limit):
 
 
 def supplier_directory(request, agent, limit):
-    if request.user.role != "ADMIN":
+    if request.user.role not in OPERATOR_ROLES:
         raise PermissionDenied("Only an administrator can synchronize the supplier directory.")
 
     def suppliers(user, context):
@@ -117,7 +117,7 @@ def order_directory(request, agent, limit):
         rows = []
         for order in orders.order_by("pk").select_related("customer", "agent__user").prefetch_related("items", "split_orders")[:count]:
             lines = order.items.all()
-            pieces = [(item, item.quantity * get_piece_count(item.size_group, item.item_type or "gents")) for item in lines]
+            pieces = [(item, item.quantity * line_piece_count(item)) for item in lines]
             value = sum((item.item_price or 0) * quantity for item, quantity in pieces)
             if order.status == "DISPATCHED" and order.split_from_id:
                 value += sum(Decimal(bundle["total_price"]) for bundle in serializer.get_dispatch_history(order))

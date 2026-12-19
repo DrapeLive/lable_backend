@@ -6,6 +6,7 @@ from django.conf import settings
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
+from apps.items.media import variant_media_url
 from apps.agents.models import Agent
 from apps.business.datasets import operating_context
 from apps.business.models import Brand
@@ -14,7 +15,7 @@ from apps.items.models import ItemVariant
 
 from .models import DispatchInvoice, Order, OrderItem
 from decimal import Decimal
-from .utils import get_piece_count
+from .utils import get_piece_count, line_piece_count, order_range_fields
 
 
 class SimpleCustomerSerializer(serializers.ModelSerializer):
@@ -68,6 +69,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
     )
     size_display = serializers.CharField(source="size", read_only=True)
     piece_count = serializers.SerializerMethodField()
+    size_range_id = serializers.IntegerField(required=False, min_value=1, allow_null=True)
 
     class Meta:
         model = OrderItem
@@ -76,6 +78,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "item",
             "variant",
             "size_group",
+            "size_range_id",
             "item_type",
             "item_name",
             "item_name_display",
@@ -98,14 +101,21 @@ class OrderItemSerializer(serializers.ModelSerializer):
         instance = self.instance
         if instance is not None:
             quantity = attrs.get("quantity", instance.quantity)
-            pieces = get_piece_count(attrs.get("size_group", instance.size_group), instance.item_type or "gents")
+            range_id = attrs.get("size_range_id")
+            label = attrs.get("size_group", instance.size_group)
+            if range_id is not None and range_id != instance.size_range_id:
+                pieces = order_range_fields(instance.item, attrs).get("pieces_per_set") or line_piece_count(instance)
+            elif instance.size_range_id or label == instance.size_group:
+                pieces = line_piece_count(instance)
+            else:
+                pieces = get_piece_count(label, instance.item_type or "gents")
             packed = attrs.get("packed_quantity", instance.packed_quantity) or 0
             if packed < 0 or packed > quantity * pieces:
                 raise serializers.ValidationError({"packed_quantity": "Packed quantity must be between zero and ordered pieces."})
         return attrs
 
     def get_piece_count(self, obj):
-        return get_piece_count(obj.size_group, obj.item_type or "gents")
+        return line_piece_count(obj)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -115,10 +125,12 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
         if not variant_image and request:
             if instance.variant and instance.variant.image:
-                variant_image = request.build_absolute_uri(instance.variant.image.url)
+                variant_image = variant_media_url(request, instance.variant.image.url)
                 data["variant_image"] = variant_image
-        elif variant_image and request and not variant_image.startswith("http"):
-            data["variant_image"] = request.build_absolute_uri(variant_image)
+        elif variant_image and request:
+            data["variant_image"] = variant_media_url(request, variant_image)
+        if data.get("variant_image_display") and request:
+            data["variant_image_display"] = variant_media_url(request, data["variant_image_display"])
 
         return data
 
@@ -161,7 +173,7 @@ class OrderSerializer(serializers.ModelSerializer):
         user = getattr(request, "user", None)
         if user is not None and user.role == "AGENT" and self.instance is None:
             return user.agent
-        if user is not None and user.role == "ADMIN" and user.is_superuser and user.brand_id is None:
+        if user is not None and user.is_superuser and user.brand_id is None:
             return agent
         if agent is not None and user is not None and (
             agent.user.brand_id != user.brand_id or user.brand_id is None
@@ -221,7 +233,7 @@ class OrderSerializer(serializers.ModelSerializer):
     def get_total_pieces(self, obj):
         total = 0
         for i in obj.items.all():
-            piece_count = get_piece_count(i.size_group, i.item_type or "gents")
+            piece_count = line_piece_count(i)
             total += i.quantity * piece_count
         return total
 
@@ -244,9 +256,7 @@ class OrderSerializer(serializers.ModelSerializer):
                             sum(
                                 (item.item_price or 0)
                                 * item.quantity
-                                * get_piece_count(
-                                    item.size_group, item.item_type or "gents"
-                                )
+                                * line_piece_count(item)
                                 for item in parent.items.all()
                             )
                         ),
@@ -289,14 +299,18 @@ class AdminDraftOrderSerializer(OrderSerializer):
 
 class AddOrderItemSerializer(serializers.Serializer):
     qr_code = serializers.UUIDField()
-    quantity = serializers.IntegerField()
-    size_group = serializers.CharField()
+    quantity = serializers.IntegerField(min_value=1, max_value=100000)
+    size_group = serializers.CharField(required=False, max_length=80)
+    size_range_id = serializers.IntegerField(required=False, min_value=1)
     size = serializers.CharField(required=False, default="")
 
     def validate(self, attrs):
 
         try:
-            variant = ItemVariant.objects.get(qr_code=attrs["qr_code"])
+            request = self.context["request"]
+            variant = ItemVariant.objects.select_related("item").get(
+                qr_code=attrs["qr_code"], item__brand_id=request.user.brand_id,
+            )
         except ItemVariant.DoesNotExist:
             raise serializers.ValidationError("Invalid QR Code")
 
@@ -321,7 +335,8 @@ class AddOrderItemSerializer(serializers.Serializer):
 
 class LocalOrderLineSerializer(serializers.Serializer):
     qr_code = serializers.UUIDField()
-    size_group = serializers.CharField(max_length=50)
+    size_group = serializers.CharField(required=False, max_length=80)
+    size_range_id = serializers.IntegerField(required=False, min_value=1)
     quantity = serializers.IntegerField(min_value=1, max_value=100000)
     expected_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
 
@@ -357,7 +372,7 @@ class UnpackedOrderItemSerializer(serializers.Serializer):
         return image
 
     def get_piece_count(self, obj):
-        return get_piece_count(obj.size_group, obj.item_type or "gents")
+        return line_piece_count(obj)
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
@@ -413,8 +428,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         for item in obj.items.all():
             if item.item is None:
                 continue
-            item_type = item.item_type if item.item_type else "gents"
-            piece_count = get_piece_count(item.size_group, item_type)
+            piece_count = line_piece_count(item)
             total += float(item.item_price) * item.quantity * piece_count
 
         return total

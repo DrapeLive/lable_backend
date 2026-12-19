@@ -238,7 +238,7 @@ def _resolve_invoice_tax_rules(connection, lines, supplier_code, place_of_supply
 @transaction.atomic
 def create_dispatch_invoice(order, dispatched_at=None):
     from apps.orders.models import Order, DispatchInvoice, DispatchInvoiceAudit
-    from apps.orders.utils import get_piece_count
+    from apps.orders.utils import line_piece_count
 
     dispatched_at = dispatched_at or timezone.now()
     root = order
@@ -257,7 +257,7 @@ def create_dispatch_invoice(order, dispatched_at=None):
     items = []
     subtotal = Decimal("0")
     for item in order.items.all():
-        pieces = get_piece_count(item.size_group, item.item_type or "gents")
+        pieces = line_piece_count(item)
         line_total = Decimal(item.item_price) * item.quantity * pieces
         subtotal += line_total
         items.append(

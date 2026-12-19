@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.agents.models import Agent
+from apps.business.subscriptions import require_feature
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import commercial_operation, operating_context
 from apps.sync.events import defer_publication_changes, record_change
@@ -482,6 +483,7 @@ class SyncStartView(SyncTransportWriteMixin, APIView):
 
     @transaction.atomic
     def post(self, request):
+        require_feature(request.auth.company.pk, "tally")
         serializer = SyncStartSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -951,6 +953,7 @@ class ConnectorSyncRequestView(AccountingConnectorWriteMixin, APIView):
     permission_classes = [IsTallyConnector]
 
     def get(self, request):
+        require_feature(request.auth.company.pk, "tally")
         connection = _connector_connection(request.auth, request.query_params.get("tally_company_identifier"))
         now = timezone.now()
         TallyCompanyConnection.objects.filter(pk=connection.pk).update(connector_last_seen_at=now)
@@ -1089,6 +1092,7 @@ class ConnectorInvoiceJobView(AccountingConnectorWriteMixin, APIView):
     permission_classes = [IsTallyConnector]
 
     def get(self, request):
+        require_feature(request.auth.company.pk, "tally")
         connection = _connector_connection(
             request.auth, request.query_params.get("tally_company_identifier")
         )
@@ -1275,6 +1279,7 @@ class ConnectorLedgerJobView(AccountingConnectorWriteMixin, APIView):
     permission_classes = [IsTallyConnector]
 
     def get(self, request):
+        require_feature(request.auth.company.pk, "tally")
         connection = _connector_connection(
             request.auth, request.query_params.get("tally_company_identifier")
         )
@@ -3335,6 +3340,7 @@ class AdminInvoiceTestImportView(AccountingAdminWriteMixin, APIView):
 
 
 class AdminInvoiceReconcileView(AccountingAdminWriteMixin, APIView):
+    subscription_recovery = True
     permission_classes = [IsAuthenticated, IsTallyAdmin]
 
     def _review_job(self, company, context, pk, *, locked=False):
@@ -3561,6 +3567,7 @@ class AdminLedgerSyncRetryView(AccountingAdminWriteMixin, APIView):
 
 
 class AdminLedgerSyncReconcileView(AccountingAdminWriteMixin, APIView):
+    subscription_recovery = True
     permission_classes = [IsAuthenticated, IsTallyAdmin]
 
     @transaction.atomic

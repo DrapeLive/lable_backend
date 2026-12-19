@@ -4,6 +4,9 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 
+OPERATOR_ROLES = ("ADMIN", "SUB_ADMIN")
+
+
 class IsAgent(BasePermission):
     def has_permission(self, request, view):
         return request.user.is_authenticated and request.user.role == "AGENT"
@@ -11,14 +14,18 @@ class IsAgent(BasePermission):
 
 class IsAgentOrAdmin(BasePermission):
     def has_permission(self, request, view):
-        return request.user.is_authenticated and request.user.role in ("AGENT", "ADMIN")
+        return request.user.is_authenticated and request.user.role in (*OPERATOR_ROLES, "AGENT")
 
 
 class IsAdmin(BasePermission):
     def has_permission(self, request, view):
 
-        print(f"Role {request.user.role}")
         return request.user.is_authenticated and request.user.role == "ADMIN"
+
+
+class IsCompanyOperator(BasePermission):
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and request.user.role in OPERATOR_ROLES
 
 
 class IsSuperuser(BasePermission):
@@ -32,7 +39,9 @@ class IsAdminOrSelfAgent(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         if request.user.role == "ADMIN":
-            return True
+            return obj.user.brand_id == request.user.brand_id
+        if request.user.role == "SUB_ADMIN" and request.method in ("GET", "HEAD", "OPTIONS"):
+            return obj.user.brand_id == request.user.brand_id
 
         return obj.user == request.user
 
@@ -44,7 +53,7 @@ def admin_business(user):
     outside the item business choices as unscoped so those admins keep seeing
     their orders instead of an empty list.
     """
-    if getattr(user, "role", None) != "ADMIN":
+    if getattr(user, "role", None) not in OPERATOR_ROLES:
         return None
     return user.business if user.business in ("gents", "kids") else None
 
@@ -57,7 +66,7 @@ def check_admin_pin(request, *, required=False):
     else:
         if user.is_superuser or user.role == "AGENT":
             return None
-        if user.role != "ADMIN":
+        if user.role not in OPERATOR_ROLES:
             return Response({"error": "Forbidden"}, status=403)
     raw_pin = request.data.get("pin")
     if required and (not isinstance(raw_pin, str) or not fullmatch(r"[0-9]{6}", raw_pin)):

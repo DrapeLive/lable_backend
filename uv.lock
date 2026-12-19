@@ -1850,7 +1850,7 @@ wheels = [
 ]
 
 [[package]]
-name = "stock-flow-backend"
+name = "lable-backend"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

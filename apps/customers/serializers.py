@@ -147,7 +147,22 @@ class CustomerSerializer(serializers.ModelSerializer):
                 "CLAIMED": "Ledger processing", "PROCESSING": "Ledger processing",
                 "VALIDATION_ONLY": "Ledger validated. Outbound writes held."}.get(state, "Ledger creation pending")
 
+    def _validate_whatsapp_consent(self, attrs):
+        import re
+
+        attrs = super().validate(attrs)
+        old_contact = getattr(self.instance, "contact", "")
+        contact = attrs.get("contact", old_contact)
+        if contact != old_contact and "whatsapp_opt_in" not in attrs:
+            attrs["whatsapp_opt_in"] = False
+        if attrs.get("whatsapp_opt_in") and not re.fullmatch(r"\+[1-9]\d{7,14}", contact):
+            raise serializers.ValidationError({
+                "contact": "WhatsApp consent requires a phone number with its international country code.",
+            })
+        return attrs
+
     def validate(self, attrs):
+        attrs = self._validate_whatsapp_consent(attrs)
         request = self.context.get("request")
         if self.instance is not None and getattr(getattr(request, "user", None), "role", None) == "AGENT" and "agent" in attrs:
             raise serializers.ValidationError({"agent": "Only admins can reassign customers."})

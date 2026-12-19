@@ -9,12 +9,15 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework import serializers
+from django.shortcuts import get_object_or_404
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from drf_spectacular.utils import OpenApiTypes, extend_schema
 
-from apps.accounts.permissions import IsAdmin, IsAgentOrAdmin, admin_business, check_admin_pin
+from apps.items.media import variant_media_url
+from apps.accounts.permissions import IsCompanyOperator, IsAgentOrAdmin, admin_business, check_admin_pin
 from apps.agents.models import Agent, AgentItem
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import commercial_operation
@@ -23,7 +26,8 @@ from apps.orders.utils import SIZE_MAPPING
 from apps.sync.events import defer_publication_changes, flush_publication_changes, pruned_through, tail_cursor
 from apps.sync.models import SyncChange
 
-from .models import Item, ItemCategory, ItemVariant, ItemVariantSize
+from .models import Item, ItemCategory, ItemVariant, ItemVariantSize, SizeRange
+from .size_charts import adjust_range, item_ranges, resolve_range, variant_ranges
 from .catalogue_sync import catalogue_page
 from .serializers import (
     CreateItemSerializer,
@@ -130,7 +134,7 @@ def _clamp_int(raw, default, lo, hi):
 
 def _sync_total_stock(qs):
     return (
-        ItemVariantSize.objects.filter(item_variant__item__in=qs)
+        ItemVariantSize.objects.filter(item_variant__item__in=qs, item_variant__item__item_type__isnull=True)
         .aggregate(total=Sum("stock"))["total"]
         or 0
     )
@@ -147,10 +151,17 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
     for item in qs:
         rows = item.variants.all() if variants is None else item.sync_variants
         first = min(rows, key=lambda variant: variant.pk, default=None)
+        revision = item.catalog_updated_at
+        if item.item_type_id:
+            revision = max(
+                (size.stock_updated_at for variant in rows for size in variant.sizes.all()),
+                default=revision,
+            )
+            revision = max(revision, item.catalog_updated_at)
         items.append(
             {
                 "id": item.id,
-                "rev": item.catalog_updated_at.isoformat(),
+                "rev": revision.isoformat(),
                 "name": item.name,
                 "type": item.type,
                 "category": item.category,
@@ -158,7 +169,7 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
                 "fabric": item.fabric,
                 "price": str(item.price),
                 "thumb": (
-                    request.build_absolute_uri(first.image.url)
+                    variant_media_url(request, first.image.url)
                     if first is not None and first.image
                     else None
                 ),
@@ -173,14 +184,14 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
                         "qr_code": str(variant.qr_code) if variant.qr_code else None,
                         "display_order": variant.display_order,
                         "image": (
-                            request.build_absolute_uri(variant.image.url)
+                            variant_media_url(request, variant.image.url)
                             if variant.image
                             else None
                         ),
-                        "sizes": [
+                        **(variant_ranges(variant) if item.item_type_id else {"sizes": [
                             {"id": s.id, "size": s.size, "stock": s.stock}
                             for s in variant.sizes.all()
-                        ],
+                        ]}),
                     }
                     for variant in rows
                 ],
@@ -193,6 +204,7 @@ def _sync_stock_payload(size_ids, active_ids):
     rows = ItemVariantSize.objects.filter(
         id__in=size_ids,
         item_variant__item__in=active_ids,
+        item_variant__item__item_type__isnull=True,
     ).values_list("id", "size", "stock")
     return [{"id": rid, "size": sz, "stock": st} for rid, sz, st in rows]
 
@@ -218,17 +230,24 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
 
     def get_permissions(self):
         if self.action == "items_sync":
-            return [IsAgentOrAdmin()] if self.request.query_params.get("protocol") == "2" else [IsAdmin()]
+            return [IsAgentOrAdmin()] if self.request.query_params.get("protocol") == "2" else [IsCompanyOperator()]
         if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:
-            return [IsAdmin()]
+            return [IsCompanyOperator()]
         return [IsAuthenticated()]
 
     def get_queryset(self):
         cutoff = timezone.now() - timedelta(days=settings.ARCHIVE_AFTER_DAYS)
+        user = self.request.user
+        variants = ItemVariant.objects.prefetch_related("sizes")
+        items = Item.objects.all()
+        if user.role == "AGENT":
+            assigned = AgentItem.objects.filter(agent__user=user, agent__is_active=True)
+            items = items.filter(pk__in=assigned.values("variant__item_id"))
+            variants = variants.filter(pk__in=assigned.values("variant_id"))
         return (
             filter_items_by_business(
-                Item.objects.prefetch_related("variants__sizes"),
-                self.request.user,
+                items.prefetch_related(Prefetch("variants", queryset=variants)),
+                user,
             )
             .filter(is_deleted=False)
             .exclude(out_of_stock_since__isnull=False, out_of_stock_since__lte=cutoff)
@@ -250,6 +269,17 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         delete_item_keep_history(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
+    @action(detail=True, methods=["post"], url_path="variant-stock")
+    def variant_stock(self, request, pk=None):
+        item = self.get_object()
+        serializer = StockAdjustmentInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        variant = get_object_or_404(item.variants, pk=data["variant_id"])
+        size_range = resolve_range(item, data["size_range_id"], SizeRange.Use.ITEM)
+        adjust_range(variant, size_range, data["quantity"], data["operation"])
+        return Response(variant_ranges(ItemVariant.objects.get(pk=variant.pk)))
 
     @action(detail=False, methods=["get"], url_path="stock-list")
     def get_stock_list(self, request):
@@ -279,6 +309,14 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         for item in items:
             variants = []
             for variant in item.stock_variants:
+                if item.item_type_id:
+                    variants.append({
+                        "id": variant.pk, "qr_code": str(variant.qr_code),
+                        "image": variant_media_url(request, variant.image.url) if variant.image else None,
+                        "display_order": variant.display_order,
+                        **variant_ranges(variant),
+                    })
+                    continue
                 sizes = [
                     {
                         "id": s.pk,
@@ -291,7 +329,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                     {
                         "id": variant.id,
                         "qr_code": str(variant.qr_code) if variant.qr_code else None,
-                        "image": request.build_absolute_uri(variant.image.url)
+                        "image": variant_media_url(request, variant.image.url)
                         if variant.image
                         else None,
                         "sizes": sizes,
@@ -310,6 +348,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                     "price": str(item.price),
                     "image": variants[0]["image"] if variants else None,
                     "variants": variants,
+                    **(item_ranges(variants) if item.item_type_id else {}),
                 }
             )
 
@@ -500,22 +539,26 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 )
             variants = variants.filter(id__in=assigned_variant_ids)
 
-        boost = get_agent_reservation_boost(request.user)
+        boost = (
+            reservation_boost_for_order(request.user, request.query_params.get("order_id"))
+            if item.item_type_id else get_agent_reservation_boost(request.user)
+        )
 
         response_variants = []
         for v in variants:
             variant_data = {
                 "id": v.id,
                 "qr_code": v.qr_code,
-                "image": request.build_absolute_uri(v.image.url) if v.image else None,
-                "sizes": [
+                "image": variant_media_url(request, v.image.url) if v.image else None,
+                **(variant_ranges(v, boost=boost)
+                   if item.item_type_id else {"sizes": [
                     {
                         "id": s.id,
                         "size_range": s.size,
                         "stock": s.stock + boost.get((v.id, s.size), 0),
                     }
                     for s in v.sizes.all()
-                ],
+                ]}),
                 "display_order": v.display_order,
             }
             response_variants.append(variant_data)
@@ -530,6 +573,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 "category": item.category,
                 "fabric": item.fabric,
                 "variants": response_variants,
+                **(item_ranges(response_variants) if item.item_type_id else {}),
                 "matched_variant_id": variant.id,
             }
         )
@@ -575,6 +619,14 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
             agent__user=request.user, agent__is_active=True, variant=variant,
         ).exists():
             return Response({"error": "This item is not assigned to you."}, status=403)
+        if item.item_type_id:
+            boost = reservation_boost_for_order(request.user, order_id)
+            ranges = variant_ranges(variant, boost=boost)["order_creation_sizes"]
+            return Response({
+                "out_of_stock": not any(row["quantity"] > 0 for row in ranges),
+                "order_creation_sizes": ranges,
+                "group_stock": {row["size"]: row["quantity"] for row in ranges},
+            })
         boost = get_agent_reservation_boost(request.user)
 
         # Existing draft quantities for this order
@@ -673,9 +725,27 @@ class ItemCategoryViewSet(ModelViewSet):
     queryset = ItemCategory.objects.all()
     serializer_class = ItemCategorySerializer
 
+    def get_queryset(self):
+        company_id = self.request.user.brand_id
+        return self.queryset.filter(brand_id=company_id) if company_id else self.queryset.none()
+
+    def perform_create(self, serializer):
+        company_id = self.request.user.brand_id
+        if not company_id:
+            raise serializers.ValidationError({"name": "An active company is required."})
+        if self.get_queryset().filter(name=serializer.validated_data["name"]).exists():
+            raise serializers.ValidationError({"name": "This category already exists."})
+        serializer.save(brand_id=company_id)
+
+    def perform_update(self, serializer):
+        name = serializer.validated_data.get("name")
+        if name and self.get_queryset().exclude(pk=serializer.instance.pk).filter(name=name).exists():
+            raise serializers.ValidationError({"name": "This category already exists."})
+        serializer.save()
+
     def get_permissions(self):
         if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:
-            return [IsAdmin()]
+            return [IsCompanyOperator()]
         return [IsAuthenticated()]
 
 
@@ -688,11 +758,15 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
     serializer_class = ItemVariantSerializer
 
     def get_queryset(self):
-        return filter_items_by_business(super().get_queryset(), self.request.user)
+        user = self.request.user
+        variants = filter_items_by_business(super().get_queryset(), user)
+        if user.role == "AGENT":
+            variants = variants.filter(assigned_agents__agent__user=user, assigned_agents__agent__is_active=True)
+        return variants
 
     def get_permissions(self):
         if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:
-            return [IsAdmin()]
+            return [IsCompanyOperator()]
         return [IsAuthenticated()]
 
     @action(detail=False, methods=["get"], url_path="all")
@@ -702,10 +776,23 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
             request.user,
         ).filter(item__is_deleted=False)
 
+        if request.user.role == "AGENT":
+            variants = variants.filter(assigned_agents__agent__user=request.user, assigned_agents__agent__is_active=True)
         boost = get_agent_reservation_boost(request.user)
 
         result = []
         for variant in variants:
+            if variant.item.item_type_id:
+                ranges = variant_ranges(variant)
+                result.append({
+                    "id": variant.pk, "item_id": variant.item_id, "item_name": variant.item.name,
+                    "item_type": variant.item.type, "item_price": str(variant.item.price),
+                    "qr_code": str(variant.qr_code),
+                    "image": variant_media_url(request, variant.image.url) if variant.image else None,
+                    **ranges,
+                    "unique_sizes": [row["size"] for row in ranges["order_creation_sizes"]],
+                })
+                continue
             sizes_with_boost = [
                 {"size": s.size, "stock": s.stock + boost.get((variant.id, s.size), 0)}
                 for s in variant.sizes.all()
@@ -721,7 +808,7 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
                     "item_type": variant.item.type,
                     "item_price": str(variant.item.price),
                     "qr_code": str(variant.qr_code) if variant.qr_code else None,
-                    "image": request.build_absolute_uri(variant.image.url)
+                    "image": variant_media_url(request, variant.image.url)
                     if variant.image
                     else None,
                     "sizes": sizes_with_boost,
@@ -734,10 +821,37 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
 
 
 class SizeRangesAPIView(APIView):
+    permission_classes = [IsAgentOrAdmin]
+
     def get(self, request):
+        if request.user.brand_id and request.user.brand.range_protocol_required:
+            return Response({"item_creation_sizes_by_type": {}, "order_creation_sizes_by_type": {}})
         return Response(
             {
                 "item_creation_sizes_by_type": ITEM_CREATION_SIZES_BY_TYPE,
                 "order_creation_sizes_by_type": ORDER_CREATION_SIZES_BY_TYPE,
             }
         )
+
+
+class StockAdjustmentInput(serializers.Serializer):
+    variant_id = serializers.IntegerField(min_value=1)
+    size_range_id = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField()
+    operation = serializers.UUIDField()
+
+
+def reservation_boost_for_order(user, order_id):
+    if not order_id or not str(order_id).isascii() or not str(order_id).isdecimal() or len(str(order_id)) > 18:
+        return {}
+    from apps.orders.views import _edit_access_error, tenant_orders
+
+    order = tenant_orders(user).filter(pk=order_id, status="EDITING").first()
+    if not order or _edit_access_error(user, order):
+        return {}
+    boost = {}
+    for line in order.reservation_snapshot:
+        for member in line.get("size_members", ()):
+            key = (line["variant_id"], member)
+            boost[key] = boost.get(key, 0) + line["quantity"]
+    return boost

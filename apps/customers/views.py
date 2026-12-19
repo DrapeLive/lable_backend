@@ -11,10 +11,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from apps.accounts.permissions import check_admin_pin
+from apps.accounts.permissions import OPERATOR_ROLES, check_admin_pin
 from apps.agents.models import Agent
 from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import commercial_operation, operating_context
+from apps.business.subscriptions import feature_enabled, require_capacity
 from apps.orders.models import Order
 from apps.notification.utils import notify_user_safely
 from apps.tally.customer_workflow import CUSTOMER_ACCOUNTING_FIELDS, authorized_customers, company_customers
@@ -51,7 +52,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
 
     def tenant_id(self):
         user = self.request.user
-        if user.role == "ADMIN":
+        if user.role in OPERATOR_ROLES:
             return _customer_admin_company(self.request).pk
         if user.role == "AGENT" and user.brand_id and getattr(user, "agent", None) and user.agent.is_active:
             return user.brand_id
@@ -62,7 +63,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
                 "include_ledger_status": self.action == "retrieve"}
 
     def get_queryset(self):
-        include_inactive = (self.request.user.role == "ADMIN" and
+        include_inactive = (self.request.user.role in OPERATOR_ROLES and
             (self.action == "retrieve" or self.request.query_params.get("include_inactive") == "true"))
         return authorized_customers(
             self.request.user, include_inactive, company_id=self.tenant_id(),
@@ -73,6 +74,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
         company_id = self.tenant_id()
         workspace = operating_context(company_id).require()
         dataset_id = workspace.dataset_id
+        require_capacity(company_id, "customers", dataset_id=dataset_id)
         if self.request.user.role == "AGENT":
             customer = serializer.save(agent=self.request.user.agent, company_id=company_id, dataset_id=dataset_id)
             recipients = get_user_model().objects.filter(
@@ -89,7 +91,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
                 )
         else:
             customer = serializer.save(company_id=company_id, dataset_id=dataset_id)
-        if workspace.mode == "TALLY":
+        if workspace.mode == "TALLY" and feature_enabled(company_id, "tally"):
             from apps.tally.services import enqueue_ledger_sync_job
             if enqueue_ledger_sync_job(customer, self.request.user) is None:
                 customer.import_status = "REVIEW"
@@ -129,7 +131,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
         )
 
     def destroy(self, request, *args, **kwargs):
-        if request.user.role != "ADMIN":
+        if request.user.role not in OPERATOR_ROLES:
             raise PermissionDenied("Only Admin can deactivate customers.")
         pin_error = check_admin_pin(request)
         if pin_error:
@@ -202,8 +204,9 @@ def _bulk_import(request, company, context):
         ))
     if ownership_error:
         return Response({"created": 0, "failed": len(rows), "errors": errors}, status=400)
+    require_capacity(company.pk, "customers", len(customers), dataset_id=context.dataset_id)
     connection = None
-    if context.mode == "TALLY":
+    if context.mode == "TALLY" and feature_enabled(company.pk, "tally"):
         from apps.tally.operating_scope import operational_connections
         connection = operational_connections(company.pk, context=context).first()
         if connection is None:

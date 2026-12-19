@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import admin_business
+from apps.accounts.permissions import OPERATOR_ROLES, admin_business
 from apps.agents.models import Agent
 from apps.business.datasets import actor_context
 from apps.customers.serializers import CustomerSerializer
@@ -169,7 +169,7 @@ class SyncSnapshotView(APIView):
                 total=Count("pk")
             ).values("total")
             qs = authorized_customers(
-                request.user, include_inactive=request.user.role == "ADMIN"
+                request.user, include_inactive=request.user.role in OPERATOR_ROLES
             ).select_related("company", "agent__user", "tally_ledger__connection", "tally_ledger__parent_group").annotate(
                 snapshot_order_count=Coalesce(Subquery(order_counts), 0)
             )

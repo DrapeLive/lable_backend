@@ -1,7 +1,7 @@
 from django.db.models import BigIntegerField, Case, Exists, OuterRef, Q, When
 from django.db.models.functions import Cast
 
-from apps.accounts.permissions import admin_business
+from apps.accounts.permissions import OPERATOR_ROLES, admin_business
 from apps.business.datasets import actor_context
 
 from .events import COMMERCIAL_ENTITIES
@@ -11,7 +11,7 @@ def visible_changes(queryset, user, agent_id, context=None):
     context = context if context is not None else actor_context(user)
     user_scope = f"user:{user.pk}"
     queryset = queryset.exclude(Q(entity="order_read") & ~Q(scope=user_scope))
-    admin = user.role == "ADMIN"
+    admin = user.role in OPERATOR_ROLES
     scopes = ["company", f"agent:{agent_id}"] if agent_id else ["company"]
     permanent = ~Q(entity__in=COMMERCIAL_ENTITIES)
     if not admin:

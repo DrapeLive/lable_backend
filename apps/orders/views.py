@@ -22,7 +22,9 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from apps.accounts.permissions import (
-    IsAdmin,
+    OPERATOR_ROLES,
+    IsCompanyOperator,
+    IsSuperuser,
     IsAgent,
     IsAgentOrAdmin,
     admin_business,
@@ -38,6 +40,8 @@ from apps.business.datasets import (
 from apps.agents.models import Agent, AgentItem
 from apps.items.models import ItemVariant, ItemVariantSize
 from apps.items.services import adjust_variant_stock
+from apps.business.subscriptions import feature_enabled, record_order_placement
+from apps.notification.whatsapp import enqueue_status
 from apps.notification.utils import notify_user_safely
 from apps.sync.events import defer_publication_changes, record_change
 from apps.tally.dispatch_readiness import (
@@ -55,7 +59,7 @@ from apps.orders.serializers import (
     OrderSerializer,
     UnpackedOrderItemSerializer,
 )
-from apps.orders.utils import SIZE_MAPPING, get_piece_count
+from apps.orders.utils import line_piece_count, line_size_members, order_range_fields, snapshot_size_members
 from apps.tally.services import (
     approve_dispatch_invoice, canonical_hash, create_dispatch_invoice, dispatch_invoice_items,
     refresh_unapproved_dispatch_accounting, resolve_supplier_registration, review_unsent_optional_bill_wise,
@@ -104,6 +108,9 @@ def _build_snapshot(order):
             "item_id": oi.item_id,
             "variant_id": oi.variant_id,
             "size_group": oi.size_group,
+            "size_range_id": oi.size_range_id,
+            "size_members": oi.size_members,
+            "pieces_per_set": oi.pieces_per_set,
             "item_type": oi.item_type,
             "item_name": oi.item_name,
             "item_price": str(oi.item_price),
@@ -121,7 +128,7 @@ def tenant_orders(user, queryset=None):
         queryset = Order.objects.all()
     if not user.is_authenticated or not user.is_active:
         return queryset.none()
-    if user.role == "ADMIN" and user.is_superuser and user.brand_id is None:
+    if user.is_superuser and user.brand_id is None:
         return platform_legacy(queryset, ("customer__company_id", "customer__agent__user__brand_id", "agent__user__brand_id"))
     context = actor_context(user)
     queryset = context.scope(queryset).filter(customer__in=context.scope(company_customers(user.brand_id))).filter(
@@ -133,7 +140,7 @@ def tenant_orders(user, queryset=None):
 
 
 def readable_orders(user, queryset):
-    if user.role == "ADMIN":
+    if user.role in OPERATOR_ROLES or user.is_superuser:
         drafts = Q(status="DRAFT", created_by=user)
         if business := admin_business(user):
             return queryset.filter(drafts | (~Q(status="DRAFT") & Q(items__item_type=business))).distinct()
@@ -182,7 +189,7 @@ class OrderCommercialWriteMixin(CommercialWriteMixin):
 
     def commercial_brand(self, request):
         user = request.user
-        if user.brand_id is not None or user.role != "ADMIN" or not user.is_superuser:
+        if user.brand_id is not None or not user.is_superuser:
             return user.brand_id
         customer_id = request.data.get("customer") if getattr(self, "action", None) == "create" else None
         order_id = self.kwargs.get("order_id") or self.kwargs.get("pk")
@@ -276,7 +283,7 @@ def _recorded_shipment(order, record, *, lock=True):
     items = list(items.select_for_update() if lock else items)
     shipped = []
     for item in items:
-        pieces = get_piece_count(item.size_group, item.item_type or "gents")
+        pieces = line_piece_count(item)
         if not 0 <= item.packed_quantity <= item.quantity * pieces:
             raise ValidationError("The recorded packed quantities require shipment review.")
         if sets := item.packed_quantity // pieces:
@@ -288,7 +295,7 @@ def _recorded_shipment(order, record, *, lock=True):
                 return snapshot, subtotal
         # Older stock-only receipts prove the complete quantities when every line shipped in full.
         elif len(shipped) == len(items) and all(
-            item.packed_quantity == item.quantity * get_piece_count(item.size_group, item.item_type or "gents")
+            item.packed_quantity == item.quantity * line_piece_count(item)
             for item in items
         ):
             return snapshot, subtotal
@@ -358,7 +365,7 @@ def _edit_access_error(user, order):
     belongs to an agent, because the edit session can be the admin's own. Agents
     remain limited to their own orders.
     """
-    if user.role == "ADMIN":
+    if user.role in OPERATOR_ROLES:
         biz = admin_business(user)
         if biz and not order.items.filter(item_type=biz).exists():
             return Response(
@@ -379,7 +386,7 @@ def _reap_stale_drafts(user):
       older than 30 minutes.
     * Admins: drafts they created older than ``ADMIN_DRAFT_EXPIRY_MINUTES``.
     """
-    if user.role == "ADMIN":
+    if user.role in OPERATOR_ROLES:
         cutoff = timezone.now() - timedelta(
             minutes=getattr(settings, "ADMIN_DRAFT_EXPIRY_MINUTES", 30)
         )
@@ -450,6 +457,9 @@ def _revert_edit(order):
                 item_id=snap["item_id"],
                 variant_id=snap["variant_id"],
                 size_group=snap["size_group"],
+                size_range_id=snap.get("size_range_id"),
+                size_members=snap.get("size_members", []),
+                pieces_per_set=snap.get("pieces_per_set"),
                 item_type=snap["item_type"],
                 item_name=snap["item_name"],
                 item_price=snap["item_price"],
@@ -496,6 +506,9 @@ def place_draft_order(order, data):
         admins = User.objects.filter(brand_id=notice["brand_id"], role="ADMIN", is_active=True)
         admin_ids.update(admins.filter(is_superuser=True).values_list("id", flat=True))
 
+        # Coordinate variant and stock locks with stock adjustments and draft writes.
+        variant_ids = order.items.exclude(variant_id=None).values("variant_id")
+        list(ItemVariant.objects.filter(pk__in=variant_ids).order_by("pk").select_for_update())
         for order_item in order.items.select_related("item", "variant"):
             if order_item.stock_reserved:
                 continue
@@ -509,7 +522,7 @@ def place_draft_order(order, data):
             admin_ids.update(matched_admins)
 
             item_type = order_item.item.type
-            required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+            required_sizes = line_size_members(order_item)
 
             for size in required_sizes:
                 try:
@@ -523,7 +536,7 @@ def place_draft_order(order, data):
                         {
                             "item_name": order_item.item_name,
                             "size_group": order_item.size_group,
-                            "size": size,
+                            "size": order_item.size_group,
                             "required": order_item.quantity,
                             "available": 0,
                             "order_item_id": order_item.id,
@@ -536,7 +549,7 @@ def place_draft_order(order, data):
                         {
                             "item_name": order_item.item_name,
                             "size_group": order_item.size_group,
-                            "size": size,
+                            "size": order_item.size_group,
                             "required": order_item.quantity,
                             "available": size_obj.stock,
                             "order_item_id": order_item.id,
@@ -577,7 +590,7 @@ def place_draft_order(order, data):
                 continue
 
             item_type = order_item.item.type
-            required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+            required_sizes = line_size_members(order_item)
 
             adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
             drained.update((order_item.variant_id, size) for size in required_sizes)
@@ -611,6 +624,7 @@ def place_draft_order(order, data):
                     robust=True,
                 )
 
+        record_order_placement(notice["brand_id"], order)
         order.status = "PENDING"
         if expected_delivery_date:
             order.expected_delivery_date = expected_delivery_date
@@ -628,14 +642,13 @@ def place_draft_order(order, data):
             order.notes = notes
 
         order.save()
+        enqueue_status(order, notice["brand_id"], "PLACED")
 
         total_price = 0
         for oi in order.items.select_related("item"):
             if oi.item is None or oi.item.is_deleted:
                 continue
-            piece_count = get_piece_count(
-                oi.size_group, oi.item_type if oi.item_type else "gents"
-            )
+            piece_count = line_piece_count(oi)
             total_price += (
                 float(oi.item_price or 0) * oi.quantity * piece_count
             )
@@ -675,7 +688,7 @@ class PlaceOrderView(OrderCommercialWriteMixin, APIView):
         order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         # Admins may only place a draft order they created themselves.
-        if request.user.role == "ADMIN" and (
+        if request.user.role in OPERATOR_ROLES and (
             order.status != "DRAFT" or not _is_creator(request.user, order)
         ):
             return Response(
@@ -769,7 +782,7 @@ def _agent_draft_guard(user, order, rejected=False):
 class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
     """Accept an abandoned agent DRAFT with admin PIN confirmation."""
 
-    permission_classes = [IsAdmin]
+    permission_classes = [IsCompanyOperator | IsSuperuser]
 
     @extend_schema(
         summary="Accept an abandoned agent DRAFT order",
@@ -820,7 +833,7 @@ class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
 class AdminDraftRejectView(OrderCommercialWriteMixin, APIView):
     """Discard an abandoned agent DRAFT. Admin PIN required (superusers skip)."""
 
-    permission_classes = [IsAdmin]
+    permission_classes = [IsCompanyOperator | IsSuperuser]
 
     @extend_schema(
         summary="Reject an abandoned agent DRAFT order",
@@ -878,7 +891,7 @@ def return_stock_for_item(order_item):
         return
 
     item_type = order_item.item.type
-    required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+    required_sizes = line_size_members(order_item)
 
     adjust_variant_stock(order_item.variant_id, required_sizes, order_item.quantity)
 
@@ -894,7 +907,9 @@ def _stock_shortages(order_item):
     """Lock and report missing/insufficient size rows for one order line."""
     if order_item.item is None or order_item.item.is_deleted:
         return []
-    required_sizes = SIZE_MAPPING[order_item.item.type][order_item.size_group]
+    required_sizes = line_size_members(order_item)
+    if order_item.variant_id:
+        ItemVariant.objects.select_for_update().get(pk=order_item.variant_id)
     shortages = []
     for size in required_sizes:
         try:
@@ -909,7 +924,7 @@ def _stock_shortages(order_item):
             shortages.append({
                 "item_name": order_item.item_name,
                 "size_group": order_item.size_group,
-                "size": size,
+                "size": order_item.size_group,
                 "required": order_item.quantity,
                 "available": available,
                 "order_item_id": order_item.id,
@@ -920,7 +935,7 @@ def _stock_shortages(order_item):
 def _deduct_stock_for_item(order_item):
     if order_item.item is None or order_item.item.is_deleted:
         return
-    required_sizes = SIZE_MAPPING[order_item.item.type][order_item.size_group]
+    required_sizes = line_size_members(order_item)
     adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
 
 
@@ -1006,7 +1021,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
         with transaction.atomic():
             for snap in order.reservation_snapshot:
                 item_type = snap["item_type"]
-                required_sizes = SIZE_MAPPING[item_type][snap["size_group"]]
+                required_sizes = snapshot_size_members(snap)
                 adjust_variant_stock(snap["variant_id"], required_sizes, snap["quantity"])
 
             out_of_stock_items = []
@@ -1015,7 +1030,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                     continue
 
                 item_type = order_item.item.type
-                required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+                required_sizes = line_size_members(order_item)
 
                 for size in required_sizes:
                     try:
@@ -1027,7 +1042,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                             {
                                 "item_name": order_item.item_name,
                                 "size_group": order_item.size_group,
-                                "size": size,
+                                "size": order_item.size_group,
                                 "required": order_item.quantity,
                                 "available": 0,
                                 "order_item_id": order_item.id,
@@ -1040,7 +1055,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                             {
                                 "item_name": order_item.item_name,
                                 "size_group": order_item.size_group,
-                                "size": size,
+                                "size": order_item.size_group,
                                 "required": order_item.quantity,
                                 "available": size_obj.stock,
                                 "order_item_id": order_item.id,
@@ -1092,7 +1107,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                     continue
 
                 item_type = order_item.item.type
-                required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+                required_sizes = line_size_members(order_item)
 
                 adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
                 order_item.stock_reserved = True
@@ -1180,7 +1195,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             qs = qs.filter(created_at__date__lte=to_date)
 
         agent_id = self.request.query_params.get("agent")
-        if agent_id and user.role == "ADMIN":
+        if agent_id and user.role in OPERATOR_ROLES:
             qs = qs.filter(agent_id=agent_id)
 
         statuses = self.request.query_params.getlist("status")
@@ -1230,7 +1245,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             order = get_object_or_404(readable_orders(user, tenant_orders(user)), pk=receipt.order_id)
             return Response({"order_id": order.pk})
 
-        agent = customer.agent if user.role == "ADMIN" else getattr(user, "agent", None)
+        agent = customer.agent if user.role in OPERATOR_ROLES else getattr(user, "agent", None)
         if not agent or not agent.is_active or not agent.user.is_active or agent.user.brand_id != user.brand_id:
             raise ValidationError({"customer": "Assign an active agent before submitting this order."})
         variants = ItemVariant.objects.filter(
@@ -1255,13 +1270,12 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             if line["expected_price"] != item.price:
                 return Response({"error": "The item price changed.", "line": index,
                                  "current_price": str(item.price)}, status=409)
-            size_group = line["size_group"]
-            if size_group not in SIZE_MAPPING.get(item.type, {}) or order_type not in (None, item.type):
+            if order_type not in (None, item.type):
                 raise ValidationError({"items": {index: "This size or item type cannot be ordered together."}})
             order_type = item.type
             order_item = OrderItem(
                 order=order, item=item, variant=variant, item_type=item.type, item_name=item.name,
-                item_price=item.price, size_group=size_group, quantity=line["quantity"], stock_reserved=True,
+                item_price=item.price, quantity=line["quantity"], stock_reserved=True, **order_range_fields(item, line),
             )
             if shortages := _stock_shortages(order_item):
                 return Response({"error": "There is insufficient stock.", "line": index,
@@ -1282,7 +1296,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             check_workspace(request, context)
         order = self.get_object()
         payload = self.get_serializer(order).data
-        if request.user.role == "ADMIN" and order.status == "DISPATCHED":
+        if request.user.role in OPERATOR_ROLES and order.status == "DISPATCHED":
             accounting_context = operating_context(self.commercial_brand(request))
             invoices = list(order.shipment_invoices.filter(dataset_id=order.dataset_id))
             payload["dispatch_invoices"] = [{"id": invoice.pk, "invoice_number": invoice.invoice_number} for invoice in invoices]
@@ -1308,7 +1322,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 detail["agent_details"] = {key: agent[key] for key in ("id", "username")}
             detail["items"] = [{key: line[key] for key in (
                 "id", "item", "variant", "item_name", "item_price", "variant_image",
-                "variant_display_order", "size_group", "size", "quantity", "stock_reserved",
+                "variant_display_order", "size_group", "size_range_id", "size", "quantity", "stock_reserved",
                 "packed_quantity", "piece_count",
             ) if key in line} for line in payload["items"]]
             for field in ("preferred_transport", "transport_company"):
@@ -1320,7 +1334,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             payload["retained_detail"] = {
                 "workspace": f"{context.brand_id}:{context.event_scope}",
                 "server_time": now,
-                "authorized_until": now + timedelta(minutes=30 if request.user.role == "ADMIN" else 15),
+                "authorized_until": now + timedelta(minutes=30 if request.user.role in OPERATOR_ROLES else 15),
                 "order": detail,
             }
         return Response(payload)
@@ -1329,7 +1343,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         user = self.request.user
         context = operating_context(user.brand_id)
 
-        if user.role == "ADMIN":
+        if user.role in OPERATOR_ROLES or user.is_superuser:
             agent = serializer.validated_data.get("agent")
             if agent is None:
                 raise ValidationError(
@@ -1391,30 +1405,20 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             return pin_error
         order = self.get_object()
 
-        if order.status == "DRAFT":
-            with transaction.atomic():
-                locked = Order.objects.select_for_update().get(pk=order.pk)
-                for order_item in locked.items.select_related("item", "variant"):
-                    _return_reserved_stock_for_item(order_item)
-                locked.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        else:
-            with transaction.atomic():
-                for order_item in order.items.select_related("item", "variant"):
-                    return_stock_for_item(order_item)
-
-                OrderLog.objects.create(
-                    order=order,
-                    action="ORDER_DELETED",
-                    details={
-                        "customer": order.customer.name,
-                        "items_count": order.items.count(),
-                        "status": order.status,
-                    },
-                    performed_by=request.user,
-                )
-
-        order.delete()
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().get(pk=order.pk)
+            if locked.status == "DISPATCHED" or locked.shipment_invoices.exists():
+                raise ValidationError({"order": "Dispatched orders are retained as shipment history."})
+            if locked.status == "DRAFT" and not _is_creator(request.user, locked):
+                raise PermissionDenied("You can only cancel your own draft.")
+            if locked.status == "EDITING":
+                for line in locked.reservation_snapshot:
+                    adjust_variant_stock(line["variant_id"], snapshot_size_members(line), line["quantity"])
+            else:
+                for item in locked.items.select_related("item", "variant").order_by("variant_id", "pk"):
+                    if locked.status != "DRAFT" or item.stock_reserved:
+                        return_stock_for_item(item)
+            locked.delete()
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -1482,7 +1486,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         from apps.tally.scheduling import WorkBlocked
         from apps.tally.sales_rules import order_selection
 
-        if request.user.role != "ADMIN":
+        if request.user.role not in OPERATOR_ROLES:
             raise PermissionDenied("Only an administrator can prepare an invoice for a shipment.")
         preview_only = request.method in ("GET", "HEAD")
         if preview_only:
@@ -1707,7 +1711,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         from apps.tally.invoice_setup_verification import prepared_shipment, shipment_preparation_snapshot
         from apps.tally.sales_rules import order_selection
 
-        if request.user.role != "ADMIN":
+        if request.user.role not in OPERATOR_ROLES:
             return Response({"error": "Only Admin can dispatch orders."}, status=403)
         order = self.get_object()
         dispatch_type = request.data.get("dispatch_type", "full")
@@ -1734,9 +1738,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
             item_quantities = []
             for order_item in order.items.select_related("item", "variant"):
-                piece_count = get_piece_count(
-                    order_item.size_group, order_item.item_type or "gents"
-                )
+                piece_count = line_piece_count(order_item)
                 if not 0 <= (order_item.packed_quantity or 0) <= order_item.quantity * piece_count:
                     return Response({"error": "Packed quantity exceeds ordered pieces."}, status=400)
                 packed_sets = min(
@@ -1754,6 +1756,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             context = getattr(self, "_commercial_locked", None) or operating_context(
                 self.commercial_brand(request)
             )
+            if context.mode == "TALLY" and not feature_enabled(context.brand_id, "tally"):
+                if any((requested_sales_ledger, requested_voucher_type, voucher_class)):
+                    return Response({"code": "plan_feature_disabled", "feature": "tally"}, status=409)
+                stockflow_only = True
             invoice_fields = {"stockflow_only": True} if stockflow_only else {}
             shipment = {}
             prepared = None
@@ -1845,9 +1851,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
                 shipped_details = []
                 for order_item, packed_sets in item_quantities:
-                    piece_count = get_piece_count(
-                        order_item.size_group, order_item.item_type or "gents"
-                    )
+                    piece_count = line_piece_count(order_item)
                     if packed_sets:
                         shipped_details.append(
                             {
@@ -1864,6 +1868,9 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                             item=order_item.item,
                             variant=order_item.variant,
                             size_group=order_item.size_group,
+                            size_range_id=order_item.size_range_id,
+                            size_members=order_item.size_members,
+                            pieces_per_set=order_item.pieces_per_set,
                             item_type=order_item.item_type,
                             item_name=order_item.item_name,
                             item_price=order_item.item_price,
@@ -1904,6 +1911,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 if lr_number:
                     order.lr_number = lr_number
                 order.save()
+                enqueue_status(order, context.brand_id, "DISPATCHED")
 
                 OrderLog.objects.create(
                     order=order,
@@ -1971,7 +1979,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 unpacked_sets = order_item.quantity - packed_sets
                 if unpacked_sets > 0:
                     item_type = order_item.item.type
-                    required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
+                    required_sizes = line_size_members(order_item)
                     adjust_variant_stock(order_item.variant_id, required_sizes, unpacked_sets)
 
             OrderLog.objects.create(
@@ -2005,6 +2013,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 order.lr_number = lr_number
 
             order.save()
+            enqueue_status(order, context.brand_id, "DISPATCHED")
 
             # Remove viewed entries for non-pending/packed orders
             UserViewedOrder.objects.filter(order=order).delete()
@@ -2095,7 +2104,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         user = request.user
         qs = tenant_orders(user)
 
-        if user.role == "ADMIN":
+        if user.role in OPERATOR_ROLES:
             biz = admin_business(user)
             if biz:
                 qs = qs.filter(items__item_type=biz).distinct()
@@ -2131,7 +2140,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         )
         qs = _exclude_partial_dispatch_bundles(tenant_orders(user, qs))
 
-        if user.role == "ADMIN":
+        if user.role in OPERATOR_ROLES:
             biz = admin_business(user)
             if biz:
                 qs = qs.filter(items__item_type=biz).distinct()
@@ -2153,7 +2162,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         detail=False,
         methods=["get"],
         url_path="admin-drafts",
-        permission_classes=[IsAdmin],
+        permission_classes=[IsCompanyOperator],
     )
     def admin_drafts(self, request):
         """Agent-owned, non-empty drafts still inside the 30-minute window.
@@ -2201,14 +2210,14 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
     )
     def post(self, request, order_id):
 
-        serializer = AddOrderItemSerializer(data=request.data)
+        serializer = AddOrderItemSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
         order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         # Admins may add items to a draft order they created themselves or to
         # an order currently being edited (started via start-edit).
-        if request.user.role == "ADMIN":
+        if request.user.role in OPERATOR_ROLES:
             is_own_draft = order.status == "DRAFT" and _is_creator(
                 request.user, order
             )
@@ -2238,9 +2247,10 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
             )
 
         item = serializer.validated_data["item"]
+        if (scope := admin_business(request.user)) and item.type != scope:
+            raise PermissionDenied("This item is unavailable for your account.")
         variant = serializer.validated_data["variant"]
         qty = serializer.validated_data["quantity"]
-        size_group = serializer.validated_data["size_group"]
 
         # D1: admins can build their own drafts without item assignments.
         if request.user.role == "AGENT" and not AgentItem.objects.filter(
@@ -2253,6 +2263,11 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if request.user.role == "AGENT" and (
+            not order.agent_id or order.agent.user_id != request.user.pk or not order.agent.is_active
+        ):
+            raise PermissionDenied("You can only edit your own orders.")
+
         existing = order.items.first()
         if existing and existing.item_type != item.type:
             return Response(
@@ -2262,14 +2277,13 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
 
         item_type = item.type
 
-        if size_group not in SIZE_MAPPING[item_type]:
-            return Response(
-                {"error": "Invalid size group"}, status=status.HTTP_400_BAD_REQUEST
-            )
+        range_fields = order_range_fields(item, serializer.validated_data)
 
         with transaction.atomic():
             # Serialize item additions with placement/deletion for this order.
             order = Order.objects.select_for_update().get(pk=order.pk)
+            if order.status == "EDITING" and (denied := _edit_access_error(request.user, order)):
+                return denied
             if order.status not in ("DRAFT", "EDITING", "PENDING"):
                 return Response(
                     {"error": "Items can only be added to DRAFT or EDITING orders"},
@@ -2295,15 +2309,15 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
                 order=order,
                 item=item,
                 variant=variant,
-                size_group=size_group,
                 item_type=item_type,
+                **range_fields,
                 item_name=serializer.validated_data["item_name"],
                 item_price=serializer.validated_data["item_price"],
                 variant_image=serializer.validated_data.get("variant_image"),
                 size=serializer.validated_data.get("size", ""),
                 quantity=qty,
             )
-            if order.status == "DRAFT":
+            if order.status in ("DRAFT", "PENDING"):
                 shortages = _stock_shortages(order_item)
                 if shortages:
                     return Response(
@@ -2322,79 +2336,44 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
         )
 
 
+def delete_order_line(user, order_id, item_id):
+    order = get_object_or_404(tenant_orders(user, Order.objects.select_for_update(of=('self',))), pk=order_id)
+    if order.status == "DRAFT" and not _is_creator(user, order):
+        raise PermissionDenied("You can only edit your own draft orders.")
+    if user.role == "AGENT" and (
+        not order.agent_id or order.agent.user_id != user.pk or not order.agent.is_active
+    ):
+        raise PermissionDenied("You can only edit your own orders.")
+    if scope := admin_business(user):
+        if not order.items.filter(item_type=scope).exists():
+            raise PermissionDenied("This order is outside your assigned item type.")
+    if order.status == "EDITING":
+        if error := _edit_access_error(user, order):
+            return error
+    if order.status == "DISPATCHED":
+        raise ValidationError({"order": "Dispatched lines are retained as shipment history."})
+    item = get_object_or_404(OrderItem.objects.select_for_update(), pk=item_id, order=order)
+    return_stock = order.status in ("PENDING", "PACKED") or (
+        order.status == "DRAFT" and item.stock_reserved
+    )
+    if return_stock:
+        return_stock_for_item(item)
+    OrderLog.objects.create(
+        order=order, action="ITEM_DELETED", performed_by=user,
+        details={"item_name": item.item_name, "size_group": item.size_group,
+                 "quantity": item.quantity, "stock_returned": return_stock},
+    )
+    item.delete()
+    return None
+
+
 class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(
-        summary="Delete an item from an order",
-        responses={200: None, 403: None, 404: None},
-    )
+    @transaction.atomic
     def delete(self, request, order_id, item_id):
-
-        order = get_object_or_404(tenant_orders(request.user), id=order_id)
-
-        if order.status == "DRAFT" and not _is_creator(request.user, order):
-            return Response(
-                {"error": "You can only edit your own draft orders"},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        order_item = get_object_or_404(OrderItem, id=item_id, order=order)
-
-        if order.status not in ("DRAFT", "EDITING"):
-            if order_item.item is not None and not order_item.item.is_deleted:
-                item_type = order_item.item.type
-                required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
-
-                adjust_variant_stock(order_item.variant_id, required_sizes, order_item.quantity)
-
-                OrderLog.objects.create(
-                    order=order,
-                    action="ITEM_DELETED",
-                    details={
-                        "item_name": order_item.item_name,
-                        "size_group": order_item.size_group,
-                        "quantity": order_item.quantity,
-                        "stock_returned": True,
-                    },
-                    performed_by=request.user,
-                )
-        elif order.status == "EDITING":
-            OrderLog.objects.create(
-                order=order,
-                action="ITEM_DELETED",
-                details={
-                    "item_name": order_item.item_name,
-                    "size_group": order_item.size_group,
-                    "quantity": order_item.quantity,
-                    "stock_returned": False,
-                },
-                performed_by=request.user,
-            )
-        else:
-            with transaction.atomic():
-                order = Order.objects.select_for_update().get(pk=order.pk)
-                order_item = OrderItem.objects.select_for_update().get(
-                    pk=order_item.pk, order=order
-                )
-                _return_reserved_stock_for_item(order_item)
-                OrderLog.objects.create(
-                    order=order,
-                    action="ITEM_DELETED",
-                    details={
-                        "item_name": order_item.item_name,
-                        "size_group": order_item.size_group,
-                        "quantity": order_item.quantity,
-                        "stock_returned": order_item.stock_reserved,
-                    },
-                    performed_by=request.user,
-                )
-                order_item.delete()
-            return Response({"message": "Item Deleted Successfully"})
-
-        order_item.delete()
-
-        return Response({"message": "Item Deleted Successfully"})
+        error = delete_order_line(request.user, order_id, item_id)
+        return error if error is not None else Response({"message": "Item Deleted Successfully"})
 
 
 class InvoiceView(APIView):
@@ -2409,7 +2388,7 @@ class InvoiceView(APIView):
             tenant_orders(request.user, Order.objects.prefetch_related("items__item__brand")), id=order_id
         )
 
-        if request.user.role != "ADMIN" and (
+        if request.user.role not in OPERATOR_ROLES and (
             request.user.role != "AGENT" or not order.agent_id or order.agent.user_id != request.user.pk
         ):
             raise PermissionDenied("Invoice access is not allowed.")
@@ -2442,7 +2421,7 @@ class DispatchInvoiceView(CommercialWriteMixin, APIView):
                 or orders.filter(pk__in=order_ids).count() != len(order_ids)
                 or not orders.filter(pk=invoice.dispatch_order_id, customer_id=invoice.customer_id).exists()):
             raise PermissionDenied("Invoice belongs to another company.")
-        if request.user.role != "ADMIN" and (
+        if request.user.role not in OPERATOR_ROLES and (
             request.user.role != "AGENT" or not invoice.dispatch_order.agent_id or invoice.dispatch_order.agent.user_id != request.user.pk
         ):
             raise PermissionDenied("Invoice access is not allowed.")
@@ -2472,7 +2451,7 @@ class DispatchInvoiceView(CommercialWriteMixin, APIView):
             id=invoice_id,
         )
         self._check_access(request, invoice)
-        if request.user.role != "ADMIN":
+        if request.user.role not in OPERATOR_ROLES:
             return Response({"error": "Admin authorization is required."}, status=403)
         if invoice.dispatch_order.status != "DISPATCHED":
             return Response({"error": "Only finalized dispatches can be approved."}, status=400)
@@ -2503,7 +2482,7 @@ class OrderLogsView(APIView):
     def get(self, request, order_id):
         order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
-        if request.user.role == "ADMIN":
+        if request.user.role in OPERATOR_ROLES:
             biz = admin_business(request.user)
             if biz and not order.items.filter(item_type=biz).exists():
                 return Response({"error": "Not found"}, status=404)
@@ -2541,7 +2520,7 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
         user = self.request.user
 
         qs = OrderItem.objects.filter(order__in=tenant_orders(user))
-        if user.role == "ADMIN":
+        if user.role in OPERATOR_ROLES:
             biz = admin_business(user)
             if biz:
                 qs = qs.filter(item_type=biz)
@@ -2554,7 +2533,7 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
         initial = self.get_object()
         order = Order.objects.select_for_update().get(pk=initial.order_id)
         order_item = OrderItem.objects.select_for_update().get(pk=initial.pk)
-        if "packed_quantity" in request.data and request.user.role != "ADMIN":
+        if "packed_quantity" in request.data and request.user.role not in OPERATOR_ROLES:
             return Response({"error": "Only Admin can pack order items."}, status=403)
 
         if order.status == "DRAFT" and not _is_creator(request.user, order):
@@ -2571,144 +2550,59 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
         validation = self.get_serializer(order_item, data=request.data, partial=kwargs.get("partial", False))
         validation.is_valid(raise_exception=True)
-        old_quantity = order_item.quantity
-        old_size_group = order_item.size_group
+        if "item" in request.data or "variant" in request.data or "item_type" in request.data:
+            raise ValidationError({"item": "Remove and re-add the line to change its product or variant."})
+        previous_quantity = order_item.quantity
+        previous_label = order_item.size_group
+        range_id = validation.validated_data.pop("size_range_id", None)
+        label = validation.validated_data.pop("size_group", None)
+        quantity = validation.validated_data.get("quantity", previous_quantity)
+        if quantity < 1:
+            raise ValidationError({"quantity": "Must be greater than zero."})
 
-        new_quantity = request.data.get("quantity", old_quantity)
-        new_size_group = request.data.get("size_group", old_size_group)
+        if range_id is not None and range_id != order_item.size_range_id:
+            fields = order_range_fields(order_item.item, {"size_range_id": range_id, "size_group": label})
+        elif label is not None and label != previous_label:
+            fields = order_range_fields(order_item.item, {"size_group": label})
+        else:
+            fields = {}
 
-        item_type = order_item.item_type
-        if new_size_group not in SIZE_MAPPING.get(item_type, {}):
-            return Response(
-                {"error": "Invalid size group for this item type"},
-                status=status.HTTP_400_BAD_REQUEST,
+        changed = bool(fields) or quantity != previous_quantity
+        if changed and order.status != "EDITING" and (
+            order_item.stock_reserved or order.status in ("PENDING", "PACKED")
+        ):
+            return_stock_for_item(order_item)
+
+        for key, value in fields.items():
+            setattr(order_item, key, value)
+        order_item.quantity = quantity
+        if changed and order.status != "EDITING":
+            if shortages := _stock_shortages(order_item):
+                raise ValidationError({"out_of_stock_items": shortages})
+            _deduct_stock_for_item(order_item)
+            order_item.stock_reserved = True
+
+        if "packed_quantity" in validation.validated_data:
+            order_item.packed_quantity = validation.validated_data["packed_quantity"]
+        if order_item.packed_quantity > order_item.quantity * line_piece_count(order_item):
+            raise ValidationError({"packed_quantity": "Packed quantity exceeds ordered pieces."})
+        order_item.save()
+        if changed and order.status in ("PENDING", "PACKED"):
+            OrderLog.objects.create(
+                order=order, action="ORDER_EDITED", performed_by=request.user,
+                details={
+                    "item_id": order_item.pk, "item_name": order_item.item_name,
+                    "old_quantity": previous_quantity, "new_quantity": quantity,
+                    "old_size_group": previous_label, "new_size_group": order_item.size_group,
+                },
             )
+        return Response(self.get_serializer(order_item).data)
 
-        if order.status == "EDITING":
-            order_item.quantity = new_quantity
-            order_item.size_group = new_size_group
-            order_item.save()
-            return super().update(request, *args, **kwargs)
-
-        if order.status == "DRAFT":
-            if "item" in request.data or "variant" in request.data:
-                return Response(
-                    {"error": "Remove and re-add an item to change its product or variant."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            try:
-                new_quantity = int(new_quantity)
-            except (TypeError, ValueError):
-                return Response(
-                    {"quantity": "A valid integer is required."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if new_quantity <= 0:
-                return Response(
-                    {"quantity": "Must be greater than zero."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            with transaction.atomic():
-                locked_order = Order.objects.select_for_update().get(pk=order.pk)
-                if locked_order.status != "DRAFT":
-                    return Response(
-                        {"error": "The draft is no longer editable."},
-                        status=status.HTTP_409_CONFLICT,
-                    )
-                order_item = OrderItem.objects.select_for_update().get(
-                    pk=order_item.pk, order=locked_order
-                )
-                _return_reserved_stock_for_item(order_item)
-                order_item.quantity = new_quantity
-                order_item.size_group = new_size_group
-                shortages = _stock_shortages(order_item)
-                if shortages:
-                    transaction.set_rollback(True)
-                    return Response(
-                        {
-                            "error": "Insufficient stock to update this draft item.",
-                            "out_of_stock_items": shortages,
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                _deduct_stock_for_item(order_item)
-                order_item.stock_reserved = True
-                order_item.save()
-            return super().update(request, *args, **kwargs)
-
-        if order.status != "DRAFT":
-            with transaction.atomic():
-                if old_quantity != new_quantity or old_size_group != new_size_group:
-                    return_stock_for_item(order_item)
-
-                    if order_item.item:
-                        item_type = order_item.item.type
-                        required_sizes = SIZE_MAPPING[item_type][new_size_group]
-
-                        for size in required_sizes:
-                            try:
-                                size_obj = (
-                                    ItemVariantSize.objects.select_for_update().get(
-                                        item_variant=order_item.variant, size=size
-                                    )
-                                )
-                            except ItemVariantSize.DoesNotExist:
-                                transaction.set_rollback(True)
-                                return Response(
-                                    {
-                                        "error": f"Size {size} not found for this variant"
-                                    },
-                                    status=status.HTTP_400_BAD_REQUEST,
-                                )
-
-                            if size_obj.stock < new_quantity:
-                                transaction.set_rollback(True)
-                                return Response(
-                                    {"error": f"Insufficient stock in {size}"},
-                                    status=status.HTTP_400_BAD_REQUEST,
-                                )
-
-                        adjust_variant_stock(order_item.variant_id, required_sizes, -new_quantity)
-
-                    order_item.quantity = new_quantity
-                    order_item.size_group = new_size_group
-
-                    OrderLog.objects.create(
-                        order=order,
-                        action="ORDER_EDITED",
-                        details={
-                            "item_id": order_item.id,
-                            "item_name": order_item.item_name,
-                            "old_quantity": old_quantity,
-                            "new_quantity": new_quantity,
-                            "old_size_group": old_size_group,
-                            "new_size_group": new_size_group,
-                        },
-                        performed_by=request.user,
-                    )
-
-                    order_item.save()
-
-        return super().update(request, *args, **kwargs)
-
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
-        order_item = self.get_object()
-        order = order_item.order
-        if order.status != "DRAFT":
-            return super().destroy(request, *args, **kwargs)
-        if not _is_creator(request.user, order):
-            return Response(
-                {"error": "You can only edit your own draft orders"},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        with transaction.atomic():
-            locked_order = Order.objects.select_for_update().get(pk=order.pk)
-            locked_item = OrderItem.objects.select_for_update().get(
-                pk=order_item.pk, order=locked_order
-            )
-            _return_reserved_stock_for_item(locked_item)
-            locked_item.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        item = self.get_object()
+        error = delete_order_line(request.user, item.order_id, item.pk)
+        return error if error is not None else Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(summary="List unpacked items from PENDING orders")
     @action(detail=False, methods=["get"], url_path="unpacked")

@@ -203,7 +203,13 @@ TALLY_SYNTHETIC_INCIDENTS_ENABLED = False
 TALLY_SYNTHETIC_INCIDENT_ALERT_REASONS = ()
 TALLY_SYNTHETIC_INCIDENT_NOTICE_POLICIES = {}
 
+WHATSAPP_API_VERSION = config("WHATSAPP_API_VERSION", default="v27.0")
+WHATSAPP_VERIFY_TOKEN = config("WHATSAPP_VERIFY_TOKEN", default="")
+WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
+WHATSAPP_SENDERS = config("WHATSAPP_SENDERS", default="{}", cast=json.loads)
+
 CELERY_BEAT_SCHEDULE = {
+    "whatsapp-delivery": {"task": "apps.notification.whatsapp.deliver_whatsapp_statuses", "schedule": 30.0},
     "recover-tally-incidents": {
         "task": "apps.tally.tasks.recover_diagnostic_incidents",
         "schedule": 60,
@@ -315,6 +321,7 @@ CORS_ALLOW_HEADERS = [
     "ngrok-skip-browser-warning",
     "x-stockflow-workspace",
     "x-stockflow-commercial-protocol",
+    "x-stockflow-size-protocol",
 ]
 
 MEDIA_URL = "/media/"
@@ -331,6 +338,9 @@ STORAGES = {
 }
 
 CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith("https://")]
+PLATFORM_CONSOLE_ORIGIN = config("PLATFORM_CONSOLE_ORIGIN", default="").rstrip("/")
+if PLATFORM_CONSOLE_ORIGIN:
+    CSRF_TRUSTED_ORIGINS.append(PLATFORM_CONSOLE_ORIGIN)
 BROWSER_SESSION_ENABLED = config("BROWSER_SESSION_ENABLED", default=False, cast=bool)
 if BROWSER_SESSION_ENABLED:
     CSRF_COOKIE_SECURE = True

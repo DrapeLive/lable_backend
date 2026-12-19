@@ -71,3 +71,38 @@ PIECE_COUNT = {
 def get_piece_count(size_group, item_type="gents"):
     """Pieces per set for a size group (mirrors the invoice price math)."""
     return PIECE_COUNT.get(item_type, {}).get(size_group, 1)
+
+
+def line_piece_count(line):
+    return line.pieces_per_set or get_piece_count(line.size_group, line.item_type or "gents")
+
+
+def line_size_members(line):
+    if line.size_members:
+        return line.size_members
+    return SIZE_MAPPING.get(line.item_type, {}).get(line.size_group, [])
+
+
+def snapshot_size_members(snapshot):
+    return snapshot.get("size_members") or SIZE_MAPPING.get(snapshot["item_type"], {}).get(snapshot["size_group"], [])
+
+
+def order_range_fields(item, data):
+    from rest_framework.exceptions import ValidationError
+
+    from apps.items.models import SizeRange
+    from apps.items.size_charts import resolve_range
+
+    if item.item_type_id:
+        range_id = data.get("size_range_id")
+        if not range_id:
+            raise ValidationError({"size_range_id": "Select a configured order size range."})
+        size_range = resolve_range(item, range_id, SizeRange.Use.ORDER)
+        return {
+            "size_range_id": size_range.pk, "size_group": size_range.label,
+            "size_members": size_range.members, "pieces_per_set": len(size_range.members),
+        }
+    label = data.get("size_group")
+    if label not in SIZE_MAPPING.get(item.type, {}):
+        raise ValidationError({"size_group": "This size is unavailable for this item."})
+    return {"size_group": label}

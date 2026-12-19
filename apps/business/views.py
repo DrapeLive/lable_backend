@@ -17,6 +17,17 @@ class BrandViewSet(ModelViewSet):
     queryset = Brand.objects.filter(is_active=True)
     serializer_class = BrandSerializer
 
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_superuser:
+            return self.queryset
+        return self.queryset.filter(pk=user.brand_id)
+
+    def perform_create(self, serializer):
+        from .platform import create_company
+
+        serializer.instance = create_company(self.request.user, **serializer.validated_data)
+
     def get_permissions(self):
         if self.request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
             return [IsSuperuser()]
@@ -65,7 +76,8 @@ class BrandViewSet(ModelViewSet):
 
             list(Brand.objects.select_for_update().filter(pk__in=(brand.pk, target_brand.pk)).order_by("pk"))
             if (
-                brand.pk == target_brand.pk or brand.commercial_datasets.exists()
+                brand.pk == target_brand.pk or brand.range_protocol_required or target_brand.range_protocol_required
+                or brand.commercial_datasets.exists()
                 or brand.tally_connections.exists()
                 or Customer.objects.filter(company=brand).exists()
                 or Customer.objects.filter(company__isnull=True, agent__user__brand=brand).exists()

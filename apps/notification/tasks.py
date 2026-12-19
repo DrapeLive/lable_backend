@@ -167,3 +167,7 @@ def send_fcm_to_user(self, user_id, title, body, data=None, commercial_notice=No
                 DeviceToken.objects.filter(id=token_id).delete()
             else:
                 logger.error("[FCMTask] Send failed user_id=%s device_id=%s error_type=%s", user_id, token_id, type(e).__name__)
+
+
+# Register the outbox delivery task when Celery discovers notification tasks.
+from . import whatsapp  # noqa: E402,F401

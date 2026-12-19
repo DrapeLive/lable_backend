@@ -106,6 +106,15 @@ def require_operational_connection(connection):
 
 
 class AccountingAdminWriteMixin(CommercialWriteMixin):
+    subscription_recovery = False
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.commercial_write(request) and not self.subscription_recovery:
+            from apps.business.subscriptions import require_feature
+
+            require_feature(self.commercial_brand(request), "tally")
+
     def commercial_brand(self, request):
         return admin_company(request).pk
 

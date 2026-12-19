@@ -27,3 +27,13 @@ backups/
 schema.yml
 README.md
 *.md
+
+# Local data and diagnostic output
+~/restore/
+**/*.dump
+**/*.sqlite3
+**/*.db
+**/*.sql.gz
+**/*.log
+e2e_daphne.err
+manual_verification/

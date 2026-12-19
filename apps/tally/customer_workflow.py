@@ -1,3 +1,4 @@
+from apps.accounts.permissions import OPERATOR_ROLES
 """Published Tally customer masters, exclusive assignments and explicit legacy transition."""
 from django.core import signing
 from django.db import transaction
@@ -161,7 +162,7 @@ def imported_customer_agents(customers, company_id, dataset_id):
 def authorized_customers(user, include_inactive=False, *, company_id=None, hide_superseded=False):
     if not user.is_authenticated or not user.is_active:
         return Customer.objects.none()
-    if company_id is not None and not (user.role == "ADMIN" and user.is_superuser):
+    if company_id is not None and not user.is_superuser:
         if company_id != user.brand_id:
             return Customer.objects.none()
     company_id = company_id if company_id is not None else user.brand_id
@@ -171,7 +172,7 @@ def authorized_customers(user, include_inactive=False, *, company_id=None, hide_
         return qs
     if not include_inactive:
         qs = qs.filter(is_active=True)
-    if user.role == "ADMIN":
+    if user.role in OPERATOR_ROLES or user.is_superuser:
         if not hide_superseded or not context.legacy:
             return qs
         imported = context.scope(company_customers(company_id)).filter(source="TALLY", is_active=True)
@@ -191,9 +192,11 @@ def authorized_customers(user, include_inactive=False, *, company_id=None, hide_
 
 def validate_customer_access(user, customer):
     company_id = user.brand_id
-    if company_id is None and user.role == "ADMIN" and user.is_superuser:
+    if company_id is None and user.is_superuser:
         company_id = customer.company_id or (customer.agent.user.brand_id if customer.agent_id else None)
-        if not operating_context(company_id).legacy:
+        if not operating_context(company_id).legacy or Brand.objects.filter(
+            pk=company_id, range_protocol_required=True,
+        ).exists():
             raise ValidationError({"customer": "An authorized commercial workspace is required."})
     if not authorized_customers(user, company_id=company_id).filter(pk=customer.pk).exists():
         raise ValidationError({"customer": "Customer is inactive or outside your authorized company/groups."})
@@ -268,6 +271,8 @@ def _publish_customers(run, *, ledger_ids=None, prior_fields=None):
         if customer is None:
             if (connection.dataset_id and ledger.customer_id) or ledger.possible_prior_create:
                 continue
+            from apps.business.subscriptions import require_capacity
+            require_capacity(run.company_id, "customers", dataset_id=connection.dataset_id)
             customer = Customer(
                 company_id=run.company_id, dataset_id=connection.dataset_id, source="TALLY", tally_ledger=ledger,
             )

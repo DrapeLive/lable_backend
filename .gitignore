@@ -43,3 +43,10 @@ Thumbs.db
 
 # Firebase service-account (secret — never commit)
 firebase-service-account.json
+
+# Local diagnostic output and database backups
+*.log
+*.dump
+*.sql.gz
+backups/
+~/restore/

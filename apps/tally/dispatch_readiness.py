@@ -14,7 +14,7 @@ from rest_framework.exceptions import ValidationError
 from apps.business.datasets import operating_context
 from apps.customers.models import Customer
 from apps.orders.models import DispatchInvoice, Order
-from apps.orders.utils import get_piece_count
+from apps.orders.utils import line_piece_count
 
 from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, master_record_id, normalized_guid
@@ -339,7 +339,13 @@ def stockflow_only_dispatch_available(context):
     from .prepared_sync import active_test_scope
     from .operating_scope import operational_connections
 
-    if context.paused or context.legacy:
+    from apps.business.subscriptions import feature_enabled
+
+    if context.paused:
+        return False
+    if context.mode == "TALLY" and not feature_enabled(context.brand_id, "tally"):
+        return True
+    if context.legacy:
         return False
     if _qualification_dispatch_scope(context) or active_test_scope(context):
         return True
@@ -797,7 +803,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
     items = {item.pk: item for item in order.items.filter(pk__in=selected_sets)}
     packed = {}
     for pk, item in items.items():
-        size = get_piece_count(item.size_group, item.item_type or "gents")
+        size = line_piece_count(item)
         sets = min(item.quantity, item.packed_quantity // size)
         packed[pk] = sets * size if quantities_in_pieces else sets
     if not selected_sets or items.keys() != selected_sets.keys() or any(

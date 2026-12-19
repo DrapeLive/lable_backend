@@ -135,11 +135,34 @@ def rotate_refresh(raw_token, *, testing_brand=None, browser=False):
 
 
 class HTTPJWTAuthentication(JWTAuthentication):
+    def get_user(self, validated_token):
+        user = super().get_user(validated_token)
+        if user.brand_id and not user.is_superuser and not user.brand.is_active:
+            raise AuthenticationFailed("This company is suspended.")
+        return user
+
+    def require_supported_size_protocol(self, request, user):
+        path = request.path_info
+        affected = path.startswith(("/api/items/", "/api/orders/", "/api/sync/")) or path.startswith((
+            "/api/agents/profile/", "/api/dashboard/",
+        ))
+        if (
+            affected and user.brand_id and user.brand.range_protocol_required
+            and request.headers.get("X-StockFlow-Size-Protocol") != "1"
+        ):
+            error = APIException(
+                {"code": "app_update_required", "detail": "Update Stock Flow to work with this company's size charts."},
+            )
+            error.status_code = 409
+            raise error
+
     def authenticate(self, request):
         if self.get_header(request) is not None:
             result = super().authenticate(request)
             if result and result[1].get("browser") is True:
                 raise AuthenticationFailed("This credential is only valid as a browser session cookie.")
+            if result:
+                self.require_supported_size_protocol(request, result[0])
             return result
         if not settings.BROWSER_SESSION_ENABLED or not request.is_secure():
             return None
@@ -157,6 +180,7 @@ class HTTPJWTAuthentication(JWTAuthentication):
             revoke_access(token)
             raise AuthenticationFailed("This session has ended.")
         SessionAuthentication().enforce_csrf(request)
+        self.require_supported_size_protocol(request, user)
         return user, token
 
     def get_validated_token(self, raw_token):

@@ -8,13 +8,13 @@ from datetime import timedelta
 from apps.orders.models import Order, OrderItem, OrderLog
 from apps.orders.utils import get_piece_count
 from apps.agents.models import Agent
-from apps.accounts.permissions import IsAdmin, admin_business
+from apps.accounts.permissions import IsCompanyOperator, IsSuperuser, admin_business
 from apps.orders.views import tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
 
 class AdminDashboardView(APIView):
-    permission_classes = [IsAdmin]
+    permission_classes = [IsCompanyOperator | IsSuperuser]
 
     def get(self, request):
         biz = request.user.business
@@ -48,7 +48,7 @@ class AdminDashboardView(APIView):
 
 
 class AdminAnalyticsView(APIView):
-    permission_classes = [IsAdmin]
+    permission_classes = [IsCompanyOperator | IsSuperuser]
 
     @extend_schema(
         summary="Analytics KPIs, trend, top lists and dispatch time metrics",
@@ -126,6 +126,7 @@ class AdminAnalyticsView(APIView):
                 'order__agent_id',
                 'item_price',
                 'size_group',
+                'pieces_per_set',
                 'item_type',
                 'item__category',
                 'item__fabric',
@@ -133,7 +134,7 @@ class AdminAnalyticsView(APIView):
             .annotate(qty=Sum('quantity'))
         )
         for row in item_rows:
-            pcs = get_piece_count(row['size_group'], row['item_type'] or 'gents')
+            pcs = row['pieces_per_set'] or get_piece_count(row['size_group'], row['item_type'] or 'gents')
             qty = row['qty']
             row_pieces = qty * pcs
             row_value = float(row['item_price']) * row_pieces

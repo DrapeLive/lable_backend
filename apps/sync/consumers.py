@@ -33,6 +33,8 @@ def _identity(ticket):
     if session is None:
         return None
     user, session_until, access_session = session
+    if user.brand_id and not user.brand.is_active:
+        return None
     from apps.agents.models import Agent
     from apps.business.datasets import actor_context
 
@@ -65,7 +67,7 @@ def _commercial_delivery(identity, payload, scope):
     if time.time() >= identity.get("session_until", float("inf")) or not active_access(identity.get("access_session")):
         return None
     user = get_user_model().objects.filter(pk=identity["user_id"], role=identity["role"], is_active=True).first()
-    if user is None or user.brand_id != identity["company_id"]:
+    if user is None or user.brand_id != identity["company_id"] or (user.brand_id and not user.brand.is_active):
         return None
     context = actor_context(user)
     if (context.event_scope or "closed") != identity["workspace"]:
@@ -90,7 +92,7 @@ def _live_identity(identity, *, check_workspace=False):
     user = get_user_model().objects.filter(
         pk=identity["user_id"], brand_id=identity["company_id"] or None, role=identity["role"], is_active=True,
     ).first()
-    if user is None:
+    if user is None or (user.brand_id and not user.brand.is_active):
         return False
     if user.role == "AGENT" and not (
         getattr(user, "agent", None) and user.agent.is_active and user.agent.pk == identity["agent_id"]

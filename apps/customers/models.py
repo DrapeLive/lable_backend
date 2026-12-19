@@ -21,6 +21,7 @@ class Customer(models.Model):
     name = models.CharField(max_length=255)
     address = models.TextField(blank=True)
     contact = models.CharField(max_length=20, blank=True, default="")
+    whatsapp_opt_in = models.BooleanField(default=False)
     gst = models.CharField(max_length=20, blank=True, default="")
     state = models.CharField(max_length=100, blank=True, default="")
     state_code = models.CharField(max_length=8, blank=True, default="")

@@ -18,7 +18,7 @@ class TallyAgentAuthentication(BaseAuthentication):
             from .device_pairing import paired_agent
 
             agent = paired_agent(request, token, allow_archived=self.allow_archived_workspace)
-            if agent is None:
+            if agent is None or not agent.company.is_active:
                 raise AuthenticationFailed("Invalid or revoked installation token.")
             request.tally_paired_installation = True
             TallyAgent.objects.filter(pk=agent.pk).update(last_seen_at=timezone.now())
@@ -35,7 +35,7 @@ class TallyAgentAuthentication(BaseAuthentication):
             .filter(token_prefix=prefix, is_active=True)
             .first()
         )
-        if agent is None or not agent.check_token(token):
+        if agent is None or not agent.company.is_active or not agent.check_token(token):
             raise AuthenticationFailed("Invalid agent token.")
         if agent.is_preparation_only and not self.allow_preparation:
             raise AuthenticationFailed("This connector credential is restricted to identity verification.")
@@ -79,7 +79,7 @@ class TallyApiKeyAuthentication(BaseAuthentication):
             .filter(key_prefix=prefix)
             .first()
         )
-        if api_key is None or not api_key.check_key(token):
+        if api_key is None or not api_key.company.is_active or not api_key.check_key(token):
             raise AuthenticationFailed("Invalid or expired API key.")
 
         TallyConnectorApiKey.objects.filter(pk=api_key.pk).update(

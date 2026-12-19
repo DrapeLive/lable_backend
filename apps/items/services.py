@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.orders.models import OrderItem
@@ -49,13 +49,11 @@ def update_stock_status(item):
 
 @transaction.atomic
 def adjust_variant_stock(variant_id, sizes, quantity):
-    if not quantity or not ItemVariantSize.objects.filter(item_variant_id=variant_id, size__in=sizes).update(
-        stock=F("stock") + quantity, stock_updated_at=timezone.now(),
-    ):
+    if not quantity or not sizes or not variant_id:
         return
-    item = ItemVariant.objects.select_related("item").get(pk=variant_id).item
-    if not update_stock_status(item):
-        record_change(item.brand_id or 0, "item_variant", variant_id, "updated")
+    from .size_charts import apply_stock_changes
+
+    apply_stock_changes(variant_id, dict.fromkeys(sizes, quantity), allow_create=quantity > 0)
 
 
 def delete_item_keep_history(item):

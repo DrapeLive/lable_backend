@@ -20,6 +20,7 @@ from apps.orders.models import Order
 from apps.sync.events import defer_publication_changes, record_change
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import operating_context
+from apps.business.subscriptions import require_capacity
 from apps.tally.customer_workflow import company_customers
 from apps.tally.permissions import admin_company
 
@@ -57,6 +58,8 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
     def get_queryset(self):
         user = self.request.user
 
+        if user.role == "SUB_ADMIN" and self.request.method == "GET":
+            return Agent.objects.filter(user__brand_id=user.brand_id, is_active=True, user__is_active=True).order_by("-id")
         if user.role == "ADMIN":
             return Agent.objects.filter(user__brand=admin_company(self.request), is_active=True, user__is_active=True).order_by("-id")
 
@@ -64,7 +67,9 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
 
     @transaction.atomic
     def perform_create(self, serializer):
-        serializer.save(brand=admin_company(self.request))
+        company = admin_company(self.request)
+        require_capacity(company.pk, "agents")
+        serializer.save(brand=company)
 
     @transaction.atomic
     def perform_update(self, serializer):

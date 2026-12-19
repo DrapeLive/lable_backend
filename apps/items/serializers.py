@@ -10,11 +10,14 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework import serializers
 
+from apps.items.media import variant_media_url
 from apps.business.models import Brand
+from apps.business.subscriptions import require_capacity
 from apps.orders.utils import SIZE_MAPPING
 
-from .models import Item, ItemCategory, ItemVariant, ItemVariantSize
+from .models import Item, ItemCategory, ItemType, ItemVariant, ItemVariantSize
 from .services import touch_catalog
+from .size_charts import item_ranges, stock_new_variant, variant_ranges
 
 KIDS_SIZES = set()
 for sizes in SIZE_MAPPING.get("kids", {}).values():
@@ -43,8 +46,11 @@ class ItemVariantSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         request = self.context.get("request")
+        if instance.item.item_type_id:
+            data.pop("sizes", None)
+            data.update(variant_ranges(instance))
         if data.get("image") and request:
-            data["image"] = request.build_absolute_uri(data["image"])
+            data["image"] = variant_media_url(request, data["image"])
         return data
 
     def create(self, validated_data):
@@ -92,6 +98,13 @@ class ItemSerializer(serializers.ModelSerializer):
             "days_until_purge",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.item_type_id:
+            data["item_type_id"] = instance.item_type_id
+            data.update(item_ranges(data["variants"]))
+        return data
+
     def _purge_date(self, obj):
         if not obj.out_of_stock_since:
             return None
@@ -110,15 +123,17 @@ class ItemSerializer(serializers.ModelSerializer):
 
 
 class ItemVariantSizeRequestSerializer(serializers.Serializer):
-    size = serializers.CharField()
-    stock = serializers.IntegerField(required=False, default=0)
+    size = serializers.CharField(required=False, max_length=60)
+    stock = serializers.IntegerField(required=False, default=0, min_value=0)
+    size_range_id = serializers.IntegerField(required=False, min_value=1)
+    quantity = serializers.IntegerField(required=False, min_value=0)
 
 
 class ItemVariantRequestSerializer(serializers.Serializer):
     id = serializers.IntegerField(required=False)
     image = serializers.FileField(required=False)
     remove_image = serializers.BooleanField(required=False, default=False)  # ← new
-    sizes = ItemVariantSizeRequestSerializer(many=True)
+    sizes = ItemVariantSizeRequestSerializer(many=True, required=False)
     display_order = serializers.CharField(
         max_length=100, required=False, allow_null=True, allow_blank=True
     )
@@ -130,12 +145,44 @@ class CreateItemSerializer(serializers.Serializer):
     category = serializers.CharField(max_length=100, required=False, allow_blank=True)
     fabric = serializers.CharField(max_length=150, required=False, allow_blank=True)
     price = serializers.DecimalField(max_digits=10, decimal_places=2)
-    type = serializers.ChoiceField(choices=Item.TYPE_CHOICES)
+    type = serializers.CharField(max_length=60, required=False)
+    item_type_id = serializers.IntegerField(required=False, min_value=1)
     brand_id = serializers.IntegerField(required=False)
     variants = ItemVariantRequestSerializer(many=True)
 
-    def validate_variants(self, variants):
-        item_type = self.initial_data.get("type")
+    def to_representation(self, instance):
+        return ItemSerializer(instance, context=self.context).data
+
+    def validate(self, data):
+        request_user = self.context["request"].user
+        brand_id = data.get("brand_id") if request_user.is_superuser else request_user.brand_id
+        configured_id = data.get("item_type_id") or getattr(self.instance, "item_type_id", None)
+        item_type = data.get("type") or getattr(self.instance, "type", None)
+        variants = data.get("variants") or ()
+        if configured_id:
+            configured = ItemType.objects.filter(pk=configured_id, brand_id=brand_id, is_active=True).first()
+            if configured is None:
+                raise serializers.ValidationError({"item_type_id": "Item type is unavailable."})
+            if self.instance and self.instance.item_type_id != configured.pk and self.instance.variants.exists():
+                raise serializers.ValidationError({"item_type_id": "The stocked item's type cannot change."})
+            data["item_type_id"] = configured.pk
+            data["type"] = configured.code
+            for variant in variants:
+                entries = variant.get("sizes") or ()
+                if variant.get("id") and entries:
+                    raise serializers.ValidationError({"sizes": "Use stock adjustments for existing variants."})
+                if any("size_range_id" not in entry or "quantity" not in entry for entry in entries):
+                    raise serializers.ValidationError({"sizes": "Supply a size range ID and quantity."})
+                ids = [entry["size_range_id"] for entry in entries]
+                if len(ids) != len(set(ids)):
+                    raise serializers.ValidationError({"sizes": "Enter each range once per variant."})
+            return data
+        if brand_id and Brand.objects.filter(pk=brand_id, range_protocol_required=True).exists():
+            raise serializers.ValidationError({"item_type_id": "Configure and select an item type before saving."})
+        if item_type not in dict(Item.TYPE_CHOICES):
+            raise serializers.ValidationError({"type": "Select a configured item type."})
+        if brand_id and ItemType.objects.filter(brand_id=brand_id, code=item_type).exists() and self.instance is None:
+            raise serializers.ValidationError({"item_type_id": "Select the configured item type ID."})
 
         for variant in variants:
             for size_data in variant.get("sizes", []):
@@ -154,8 +201,9 @@ class CreateItemSerializer(serializers.Serializer):
                         f"'{size}' is not a valid size for gents items"
                     )
 
-        return variants
+        return data
 
+    @transaction.atomic
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
         brand_id = validated_data.pop("brand_id", None)
@@ -178,6 +226,7 @@ class CreateItemSerializer(serializers.Serializer):
 
             brand = request_user.brand
 
+        require_capacity(brand.pk, "items")
         item = Item.objects.create(
             name=validated_data["name"],
             description=validated_data.get("description", ""),
@@ -185,6 +234,7 @@ class CreateItemSerializer(serializers.Serializer):
             fabric=validated_data.get("fabric", ""),
             price=validated_data["price"],
             type=validated_data["type"],
+            item_type_id=validated_data.get("item_type_id"),
             brand=brand,
         )
 
@@ -203,6 +253,10 @@ class CreateItemSerializer(serializers.Serializer):
 
         if image_file:
             self._save_variant_image(variant, image_file)
+
+        if item.item_type_id:
+            stock_new_variant(variant, variant_data.get("sizes", []))
+            return variant
 
         for size_data in variant_data.get("sizes", []):
             ItemVariantSize.objects.create(
@@ -240,6 +294,7 @@ class CreateItemSerializer(serializers.Serializer):
 
         variant.image.save(file_name, ContentFile(buffer.getvalue()), save=True)
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         variants_data = validated_data.pop("variants", None)
         request_user = self.context["request"].user
@@ -262,6 +317,7 @@ class CreateItemSerializer(serializers.Serializer):
         instance.fabric = validated_data.get("fabric", instance.fabric)
         instance.price = validated_data.get("price", instance.price)
         instance.type = validated_data.get("type", instance.type)
+        instance.item_type_id = validated_data.get("item_type_id", instance.item_type_id)
         instance.save()
 
         if variants_data is None:
@@ -291,7 +347,8 @@ class CreateItemSerializer(serializers.Serializer):
                 if image_file:
                     self._save_variant_image(variant, image_file)
                 variant.save()
-                self._update_sizes(variant, variant_data.get("sizes", []))
+                if not instance.item_type_id and "sizes" in variant_data:
+                    self._update_sizes(variant, variant_data["sizes"])
 
             else:
                 # No id → brand new variant being added from the edit page
@@ -299,6 +356,8 @@ class CreateItemSerializer(serializers.Serializer):
 
         # Delete variants that were removed on the frontend
         for variant in existing_variants.values():
+            if instance.item_type_id and (variant.sizes.exists() or variant.orderitem_set.exists()):
+                raise serializers.ValidationError({"variants": "A variant with inventory or order history cannot be removed."})
             variant.delete()
 
         touch_catalog(instance)

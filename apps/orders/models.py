@@ -121,8 +121,11 @@ class OrderItem(models.Model):
         ItemVariant, on_delete=models.SET_NULL, null=True, blank=True
     )
 
-    size_group = models.CharField(max_length=50, default="NONE")
-    item_type = models.CharField(max_length=10, default="gents")
+    size_group = models.CharField(max_length=80, default="NONE")
+    item_type = models.CharField(max_length=60, default="gents")
+    size_range = models.ForeignKey("items.SizeRange", null=True, blank=True, on_delete=models.PROTECT)
+    size_members = models.JSONField(default=list, blank=True)
+    pieces_per_set = models.PositiveIntegerField(null=True, blank=True)
 
     item_name = models.CharField(max_length=100, default="Unknown Item")
     item_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
