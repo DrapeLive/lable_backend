@@ -1656,3 +1656,66 @@ class ItemCreateMultipartAPITests(TestCase):
         self.assertEqual(resp.data["size_chart_name"], "Kids")
         self.assertEqual(item.item_type_id, self.chart.pk)
         self.assertEqual(item.fabric, "Cotton")
+
+    def test_new_variants_server_qr_can_be_scanned_and_added_by_assigned_agent(self):
+        payload = {
+            "name": "New scan item",
+            "price": "299.00",
+            "item_type_id": str(self.chart.pk),
+        }
+        for index, size_range in enumerate(self.ranges):
+            key = f"variants[0]sizes[{index}]"
+            payload[f"{key}size_range_id"] = str(size_range.pk)
+            payload[f"{key}quantity"] = "8"
+
+        created = self.client.post("/api/items/", payload, format="multipart")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        item_id = created.json()["id"]
+        detail = self.client.get(f"/api/items/{item_id}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        variant = detail.json()["variants"][0]
+        variant_id, qr_code = variant["id"], variant["qr_code"]
+        self.assertEqual(qr_code, created.json()["variants"][0]["qr_code"])
+
+        user = User.objects.create_user(
+            username="scan-agent", email="scan-agent@example.test", role="AGENT", brand=self.brand
+        )
+        agent = Agent.objects.create(user=user, contact="1234567890")
+        customer = Customer.objects.create(name="Scan customer", contact="1234567891", agent=agent)
+        order = Order.objects.create(customer=customer, agent=agent, created_by=user, status="DRAFT")
+        agent_client = APIClient()
+        agent_client.credentials(**get_auth_header(user), HTTP_X_STOCKFLOW_SIZE_PROTOCOL="1")
+        path = "/api/items/by-qr/"
+        query = {"qr_code": qr_code, "agent_id": user.pk, "order_id": order.pk}
+
+        unassigned = agent_client.get(path, query)
+        self.assertEqual(unassigned.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("not assigned", unassigned.json()["error"])
+
+        with patch("apps.agents.views.notify_user_safely"):
+            assigned = self.client.post(
+                f"/api/agents/{agent.pk}/items/", {"variant_ids": [variant_id]}, format="json"
+            )
+        self.assertEqual(assigned.status_code, status.HTTP_200_OK, assigned.data)
+
+        matched = agent_client.get(path, query)
+        self.assertEqual(matched.status_code, status.HTTP_200_OK, matched.data)
+        data = matched.json()
+        self.assertEqual(data["matched_variant_id"], variant_id)
+        self.assertEqual(data["variants"][0]["qr_code"], qr_code)
+        order_range, = data["variants"][0]["order_creation_sizes"]
+        self.assertEqual(order_range["quantity"], 8)
+
+        invalid = agent_client.get(path, {**query, "qr_code": f"{item_id}-{variant_id}"})
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(invalid.json()["error"], "Invalid QR code")
+
+        added = agent_client.post(
+            f"/api/orders/{order.pk}/add-item/",
+            {"qr_code": qr_code, "quantity": 1, "size_range_id": order_range["id"]},
+            format="json",
+        )
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED, added.data)
+        line = order.items.get()
+        self.assertEqual(line.variant_id, variant_id)
+        self.assertEqual(line.size_range_id, order_range["id"])
