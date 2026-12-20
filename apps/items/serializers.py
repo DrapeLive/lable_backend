@@ -15,7 +15,7 @@ from apps.business.models import Brand
 from apps.business.subscriptions import require_capacity
 from apps.orders.utils import SIZE_MAPPING
 
-from .models import Item, ItemType, ItemVariant, ItemVariantSize, SizeRange
+from .models import Item, ItemCategory, ItemType, ItemVariant, ItemVariantSize, SizeRange
 from .services import touch_catalog
 from .size_charts import item_ranges, stock_new_variant, variant_ranges
 from apps.accounts.permissions import admin_business
@@ -93,6 +93,7 @@ class ItemSerializer(serializers.ModelSerializer):
             "description",
             "item_type_id",
             "size_chart_name",
+            "category",
             "fabric",
             "brand_id",
             "brand_name",
@@ -145,6 +146,7 @@ class ItemVariantRequestSerializer(serializers.Serializer):
 class CreateItemSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100)
     description = serializers.CharField(required=False, default="")
+    category = serializers.CharField(max_length=100, required=False, allow_blank=True)
     fabric = serializers.CharField(max_length=150, required=False, allow_blank=True)
     price = serializers.DecimalField(max_digits=10, decimal_places=2)
     type = serializers.CharField(max_length=60, required=False)
@@ -161,6 +163,13 @@ class CreateItemSerializer(serializers.Serializer):
             brand_id = data.get("brand_id", getattr(self.instance, "brand_id", None))
         else:
             brand_id = request_user.brand_id
+        category = data.get("category")
+        same_assignment = self.instance and self.instance.brand_id == brand_id and self.instance.category == category
+        if category and not same_assignment:
+            if not brand_id or not ItemCategory.objects.filter(brand_id=brand_id, name=category).exists():
+                raise serializers.ValidationError({"category": "Select a category from this company."})
+        if self.instance and data.keys() == {"category"}:
+            return data
         configured_id = data.get("item_type_id") or getattr(self.instance, "item_type_id", None)
         item_type = data.get("type") or getattr(self.instance, "type", None)
         variants = data.get("variants") or ()
@@ -242,6 +251,7 @@ class CreateItemSerializer(serializers.Serializer):
         item = Item.objects.create(
             name=validated_data["name"],
             description=validated_data.get("description", ""),
+            category=validated_data.get("category", ""),
             fabric=validated_data.get("fabric", ""),
             price=validated_data["price"],
             type=validated_data["type"],
@@ -307,6 +317,11 @@ class CreateItemSerializer(serializers.Serializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        if validated_data.keys() == {"category"}:
+            instance.category = validated_data["category"]
+            instance.catalog_updated_at = timezone.now()
+            instance.save(update_fields=["category", "catalog_updated_at"])
+            return instance
         variants_data = validated_data.pop("variants", None)
         request_user = self.context["request"].user
         brand_id = self.initial_data.get("brand_id")
@@ -324,6 +339,7 @@ class CreateItemSerializer(serializers.Serializer):
 
         instance.name = validated_data.get("name", instance.name)
         instance.description = validated_data.get("description", instance.description)
+        instance.category = validated_data.get("category", instance.category)
         instance.fabric = validated_data.get("fabric", instance.fabric)
         instance.price = validated_data.get("price", instance.price)
         instance.type = validated_data.get("type", instance.type)
@@ -401,6 +417,12 @@ class CreateItemSerializer(serializers.Serializer):
 
 
 UpdateItemSerializer = CreateItemSerializer
+
+
+class ItemCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ItemCategory
+        fields = ["id", "name"]
 
 
 class CustomerRequirementSerializer(serializers.Serializer):

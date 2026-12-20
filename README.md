@@ -25,25 +25,40 @@ Deploy the compatible backend before releasing the matching Flutter builds.
 Point both builds at the intended API environment. Update both apps before
 migrating a company to the range protocol.
 
-## Product category cutover
+## Product Categories and Size Charts
 
-Size Charts now group products and supply stock ranges. A new product requires
-an active tenant chart. Existing products without a configured chart retain
-their original stock and order behavior and appear under **No size chart**.
+Product Categories group products. Size Charts define inventory and order
+ranges and remain the basis for Tally stock mappings. A new product requires
+a Size Chart and can be created without a Category.
 
-Before removing the category data in production, restore a recent backup to
-staging and apply `python manage.py migrate items 0014`. Run
-`python manage.py check_size_chart_cutover` to check Tally dependencies. Resolve
-reported rules and stock mappings by choosing a Size Chart in the Admin App.
-The check compares the products covered by both groups and reports any mapping
-that cannot be converted without changing what it matches.
+Rehearse the upgrade on a staging copy before deploying. If the original
+`0015_size_charts_replace_categories` has yet to run, the replacement keeps
+existing category data and still converts eligible Tally mappings. At migration
+`0014`, run `python manage.py check_size_chart_cutover` and resolve any reported
+Tally rules that would change what they match before running the full migration.
 
-Verify the updated clients against staging and retire versions that call the
-category API. Pause writes, take a verified database backup, then run
-`python manage.py migrate` to remove the obsolete catalogue fields and table.
-Verify item grouping, stock totals, order reservations, and Tally mapping
-results before reopening writes. Restore the backup if a rollback requires
-the removed category data.
+If the original `0015` already ran, the forward migration recreates the
+category schema. To recover labels, restore a pre-removal backup to an isolated
+database with the original company IDs and export the company's catalogue data.
+Use the current command against the backup database before migrating that copy.
+
+```sh
+python manage.py restore_item_categories --company COMPANY_ID --export > categories.json
+```
+
+With Django configured for the destination, take a backup, run `python manage.py
+migrate`, and dry-run the import. Confirm the company and review missing products
+before applying the same file.
+
+```sh
+python manage.py restore_item_categories --company COMPANY_ID --input categories.json
+python manage.py restore_item_categories --company COMPANY_ID --input categories.json --apply
+```
+
+The import preserves existing non-empty assignments. Products whose historical
+assignment cannot be recovered stay uncategorized. Deploy Django before the
+updated Admin App and verify category filtering, range quantities, and Tally
+mapping results in staging.
 
 ## Legacy stock conversion
 

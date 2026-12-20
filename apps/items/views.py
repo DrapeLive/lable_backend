@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q, Sum
 from django.utils import timezone
 from rest_framework import status
@@ -26,12 +27,13 @@ from apps.orders.utils import PIECE_COUNT, SIZE_MAPPING
 from apps.sync.events import defer_publication_changes, flush_publication_changes, pruned_through, tail_cursor
 from apps.sync.models import SyncChange
 
-from .models import Item, ItemVariant, ItemVariantSize, SizeRange
+from .models import Item, ItemCategory, ItemVariant, ItemVariantSize, SizeRange
 from .size_charts import adjust_range, item_ranges, ranges_for_type, resolve_range, variant_ranges
 from .catalogue_sync import catalogue_page
 from .serializers import (
     CreateItemSerializer,
     CustomerRequirementSerializer,
+    ItemCategorySerializer,
     ItemSerializer,
     ItemVariantSerializer,
     UpdateItemSerializer,
@@ -163,6 +165,7 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
                 "rev": revision.isoformat(),
                 "name": item.name,
                 "type": item.type,
+                "category": item.category,
                 "item_type_id": item.item_type_id,
                 "size_chart_name": item.item_type.name if item.item_type_id else None,
                 **({"description": item.description} if variants is not None else {}),
@@ -353,6 +356,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                     "id": item.id,
                     "name": item.name,
                     "type": item.type,
+                    "category": item.category,
                     "item_type_id": item.item_type_id,
                     "size_chart_name": item.item_type.name if item.item_type_id else None,
                     "fabric": item.fabric,
@@ -400,6 +404,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
             items = filter_items_by_business(Item.objects.all(), request.user).filter(is_deleted=False)
             return catalogue_page(request, items, min(page_size, 100), _sync_items_payload, {
                 "size_chart_metadata": 1,
+                "category_metadata": 1,
                 "item_creation_sizes_by_type": ITEM_CREATION_SIZES_BY_TYPE,
                 "order_creation_sizes_by_type": ORDER_CREATION_SIZES_BY_TYPE,
             })
@@ -458,6 +463,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
             return Response(
                 {
                     "mode": "full",
+                    "category_metadata": 1,
                     "cursor": cursor,
                     "server_time": timezone.now().isoformat(),
                     "archive_after_days": settings.ARCHIVE_AFTER_DAYS,
@@ -497,6 +503,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         return Response(
             {
                 "mode": "delta",
+                "category_metadata": 1,
                 "cursor": cursor,
                 "server_time": timezone.now().isoformat(),
                 "archive_after_days": settings.ARCHIVE_AFTER_DAYS,
@@ -587,6 +594,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 "price": item.price,
                 "type": item.type,
                 "description": item.description,
+                "category": item.category,
                 "item_type_id": item.item_type_id,
                 "size_chart_name": item.item_type.name if item.item_type_id else None,
                 "fabric": item.fabric,
@@ -737,6 +745,35 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 "customers": serializer.data,
             }
         )
+
+
+class ItemCategoryViewSet(ModelViewSet):
+    serializer_class = ItemCategorySerializer
+
+    def get_queryset(self):
+        company_id = self.request.user.brand_id
+        return ItemCategory.objects.filter(brand_id=company_id) if company_id else ItemCategory.objects.none()
+
+    def get_permissions(self):
+        if self.request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            return [IsCompanyOperator()]
+        return [IsAuthenticated()]
+
+    def _save(self, serializer, **fields):
+        try:
+            with transaction.atomic():
+                serializer.save(**fields)
+        except IntegrityError as error:
+            raise serializers.ValidationError({"name": "This category already exists."}) from error
+
+    def perform_create(self, serializer):
+        company_id = self.request.user.brand_id
+        if not company_id:
+            raise serializers.ValidationError({"name": "An active company is required."})
+        self._save(serializer, brand_id=company_id)
+
+    def perform_update(self, serializer):
+        self._save(serializer)
 
 
 class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):

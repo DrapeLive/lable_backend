@@ -41,6 +41,13 @@ def _item_company(item):
     return item.brand_id or 0
 
 
+@receiver(post_save, sender="items.ItemCategory")
+@receiver(post_delete, sender="items.ItemCategory")
+def item_category_changed(sender, instance, raw=False, **kwargs):
+    if not raw and instance.brand_id:
+        _emit(instance.brand_id, "item_category", instance.pk, "invalidated")
+
+
 @receiver(post_save, sender="transports.Transport")
 @receiver(post_delete, sender="transports.Transport")
 def shared_reference_changed(sender, instance, raw=False, **kwargs):

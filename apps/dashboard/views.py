@@ -63,8 +63,7 @@ class AdminAnalyticsView(APIView):
             "`agent_analytics` groups the same placed orders by assigned "
             "agent; unassigned orders are excluded, and its summary is the "
             "sum of the returned agent rows. `item_analytics` groups the same "
-            "placed order items by their item's size chart and fabric; "
-            "blank values are returned as `No size chart` / `Fabric not set`. "
+            "placed order items independently by category, size chart, and fabric. "
             "Rows whose Item was hard-deleted are skipped, matching the KPI "
             "and invoice totals."
         ),
@@ -116,6 +115,7 @@ class AdminAnalyticsView(APIView):
         total_value = 0.0
         agent_amounts = {}
         sold_item_ids = set()
+        category_totals = {}
         chart_totals = {}
         fabric_totals = {}
         item_rows = (
@@ -128,6 +128,7 @@ class AdminAnalyticsView(APIView):
                 'size_group',
                 'pieces_per_set',
                 'item_type',
+                'item__category',
                 'item__item_type_id',
                 'item__item_type__name',
                 'item__fabric',
@@ -151,6 +152,10 @@ class AdminAnalyticsView(APIView):
             chart_id = row['item__item_type_id']
             chart_name = row['item__item_type__name'] or 'No size chart'
             fabric = (row['item__fabric'] or '').strip() or 'Fabric not set'
+            category = row['item__category'].strip() or 'Uncategorized'
+            category_row = category_totals.setdefault(category, {'pieces': 0, 'sales': 0.0})
+            category_row['pieces'] += row_pieces
+            category_row['sales'] += row_value
             chart_row = chart_totals.setdefault(
                 chart_id, {'name': chart_name, 'pieces': 0, 'sales': 0.0}
             )
@@ -183,6 +188,7 @@ class AdminAnalyticsView(APIView):
                 'distinct_items': len(sold_item_ids),
             },
             'size_charts': breakdown_rows(chart_totals),
+            'categories': breakdown_rows(category_totals),
             'fabrics': breakdown_rows(fabric_totals),
         }
 

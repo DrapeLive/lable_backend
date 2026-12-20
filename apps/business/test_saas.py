@@ -6,7 +6,7 @@ from apps.accounts.models import User
 from apps.agents.models import Agent
 from apps.business.models import Brand, CompanySubscription, SubscriptionOrderUsage, SubscriptionPlan
 from apps.customers.models import Customer
-from apps.items.models import ItemVariantSize
+from apps.items.models import Item, ItemCategory, ItemVariantSize
 from apps.orders.models import Order, OrderItem
 
 
@@ -85,7 +85,7 @@ class SaaSOperationsTests(TestCase):
         item = self.create_item(chart)
         variant = item["variants"][0]
         self.assertEqual(item["size_chart_name"], "Shoes")
-        self.assertNotIn("category", item)
+        self.assertEqual(item["category"], "")
         self.assertNotIn("sizes", variant)
         self.assertEqual(item["order_creation_sizes"][0]["quantity"], 20)
         request = {
@@ -156,6 +156,126 @@ class SaaSOperationsTests(TestCase):
         self.assertEqual(self.client.get("/api/subscription/").status_code, 200)
         self.assertEqual(self.client.get("/api/items/types/?configure=1").status_code, 403)
         self.assertEqual(self.client.get("/api/platform/companies/").status_code, 403)
+
+    def test_categories_are_tenant_scoped_and_separate_from_range_inventory(self):
+        chart = self.create_chart()
+        other_category = ItemCategory.objects.create(brand=self.other, name="Other company's category")
+        categories_url = "/api/items/categories/"
+        created = self.client.post(categories_url, {"name": "Travel"}, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(self.client.get(categories_url).data, [created.data])
+        self.assertEqual(self.client.get(f"{categories_url}{other_category.pk}/").status_code, 404)
+        duplicate = self.client.post(categories_url, {"name": "Travel"}, format="json")
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+
+        body = {
+            "name": "Travel Shoes", "price": "200.00", "item_type_id": chart["id"],
+            "variants": [{"sizes": [{"size_range_id": chart["item_creation_sizes"][0]["id"], "quantity": 10}]}],
+        }
+        rejected = self.client.post("/api/items/", {**body, "category": other_category.name}, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("category", rejected.data)
+        result = self.client.post("/api/items/", {**body, "category": "Travel"}, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        item = Item.objects.get(pk=result.data["id"])
+        item_url = f"/api/items/{item.pk}/"
+        chart_key = item.size_chart_key
+        self.assertEqual(result.data["category"], "Travel")
+        self.assertEqual(result.data["size_chart_name"], "Shoes")
+        ranges = result.data["order_creation_sizes"]
+
+        variant = result.data["variants"][0]
+        order = Order.objects.create(customer=self.customer, agent=self.agent, created_by=self.admin)
+        added = self.client.post(f"/api/orders/{order.pk}/add-item/", {
+            "qr_code": variant["qr_code"], "quantity": 1,
+            "size_range_id": chart["order_creation_sizes"][0]["id"],
+        }, format="json")
+        self.assertEqual(added.status_code, 201, added.data)
+        placed = self.client.post(f"/api/orders/{order.pk}/place-order/", {}, format="json")
+        self.assertEqual(placed.status_code, 200, placed.data)
+        history = OrderItem.objects.filter(order=order).values_list("size_members", "pieces_per_set", "quantity").get()
+        stock_before = dict(ItemVariantSize.objects.filter(item_variant__item=item).values_list("size", "stock"))
+
+        category_url = f"{categories_url}{created.data['id']}/"
+        renamed = self.client.patch(category_url, {"name": "Outdoor"}, format="json")
+        self.assertEqual(renamed.status_code, 200, renamed.data)
+        self.assertEqual(self.client.get(item_url).data["category"], "Travel")
+        updated = self.client.patch(item_url, {"category": "Outdoor"}, format="json")
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(updated.data["item_type_id"], chart["id"])
+        self.assertEqual([row["id"] for row in updated.data["order_creation_sizes"]], [row["id"] for row in ranges])
+        item.refresh_from_db()
+        self.assertEqual(item.size_chart_key, chart_key)
+        self.assertEqual(dict(ItemVariantSize.objects.filter(item_variant__item=item).values_list("size", "stock")), stock_before)
+        self.assertEqual(OrderItem.objects.filter(order=order).values_list("size_members", "pieces_per_set", "quantity").get(), history)
+
+        snapshot = self.client.get("/api/items/sync/?protocol=2")
+        self.assertEqual(snapshot.status_code, 200, snapshot.data)
+        self.assertEqual(snapshot.data["size_options"]["category_metadata"], 1)
+        self.assertEqual(snapshot.data["items"][0]["category"], "Outdoor")
+        stock = self.client.get(f"/api/items/stock-list/?item={item.pk}").data[0]
+        self.assertEqual(stock["category"], "Outdoor")
+        self.assertEqual(stock["order_creation_sizes"], updated.data["order_creation_sizes"])
+        analytics = self.client.get("/api/dashboard/analytics/").data["item_analytics"]
+        self.assertEqual(analytics["categories"][0]["name"], "Outdoor")
+        self.assertEqual(analytics["size_charts"][0]["name"], "Shoes")
+
+        self.assertEqual(self.client.delete(category_url).status_code, 204)
+        self.assertEqual(self.client.get(item_url).data["category"], "Outdoor")
+        cleared = self.client.patch(item_url, {"category": ""}, format="json")
+        self.assertEqual(cleared.data["category"], "")
+        self.assertEqual(cleared.data["item_type_id"], chart["id"])
+
+    def test_category_recovery_dry_run_is_scoped_and_idempotent(self):
+        import json
+        from io import StringIO
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from django.core.management import call_command
+
+        chart = self.create_chart()
+        original = self.create_item(chart)
+        product = Item.objects.get(pk=original["id"])
+        product.category = "Travel"
+        product.save(update_fields=["category"])
+        ItemCategory.objects.create(brand=self.company, name="Travel")
+        retained = Item.objects.create(brand=self.company, name="Updated", price=10, category="New label")
+        outside = Item.objects.create(brand=self.other, name="Other product", price=10)
+        output = StringIO()
+        call_command("restore_item_categories", company=self.company.pk, export=True, stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["categories"], ["Travel"])
+        self.assertIn({"id": product.pk, "category": "Travel"}, payload["assignments"])
+        payload["assignments"] = [
+            {"id": product.pk, "category": "Travel"},
+            {"id": retained.pk, "category": "Previous label"},
+            {"id": outside.pk, "category": "Travel"},
+        ]
+        Item.objects.filter(pk=product.pk).update(category="")
+        ItemCategory.objects.filter(brand=self.company).delete()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "categories.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            report = StringIO()
+            call_command("restore_item_categories", company=self.company.pk, input=path, stdout=report)
+            self.assertIn(f"Products missing from company {self.company.pk}: {outside.pk}", report.getvalue())
+            product.refresh_from_db()
+            self.assertEqual(product.category, "")
+            self.assertFalse(ItemCategory.objects.filter(brand=self.company).exists())
+            call_command("restore_item_categories", company=self.company.pk, input=path, apply=True, stdout=StringIO())
+            repeated = StringIO()
+            call_command("restore_item_categories", company=self.company.pk, input=path, apply=True, stdout=repeated)
+            self.assertIn("Product assignments: 0", repeated.getvalue())
+
+        product.refresh_from_db()
+        retained.refresh_from_db()
+        outside.refresh_from_db()
+        self.assertEqual(product.category, "Travel")
+        self.assertEqual(product.item_type_id, chart["id"])
+        self.assertEqual(retained.category, "New label")
+        self.assertEqual(outside.category, "")
+        self.assertEqual(ItemCategory.objects.filter(brand=self.company, name="Travel").count(), 1)
 
     def test_legacy_migration_preserves_bundled_stock_and_orders(self):
         from django.core.management import call_command

@@ -11,6 +11,7 @@ class Item(models.Model):
 
     description = models.TextField(blank=True)
 
+    category = models.CharField(max_length=100, blank=True, db_default="")
     fabric = models.CharField(max_length=150, blank=True)
 
     price = models.DecimalField(max_digits=10, decimal_places=2)
@@ -85,6 +86,21 @@ class ItemVariantSize(models.Model):
 
     def __str__(self):
         return f"{self.item_variant} - {self.size}"
+
+
+class ItemCategory(models.Model):
+    brand = models.ForeignKey("business.Brand", null=True, on_delete=models.PROTECT)
+    name = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["brand", "name"], name="tenant_item_category_name"),
+        ]
+
+    def __str__(self):
+        return self.name
 
 
 class ItemType(models.Model):
