@@ -15,9 +15,10 @@ from apps.business.models import Brand
 from apps.business.subscriptions import require_capacity
 from apps.orders.utils import SIZE_MAPPING
 
-from .models import Item, ItemCategory, ItemType, ItemVariant, ItemVariantSize
+from .models import Item, ItemType, ItemVariant, ItemVariantSize, SizeRange
 from .services import touch_catalog
 from .size_charts import item_ranges, stock_new_variant, variant_ranges
+from apps.accounts.permissions import admin_business
 
 KIDS_SIZES = set()
 for sizes in SIZE_MAPPING.get("kids", {}).values():
@@ -79,6 +80,8 @@ class ItemSerializer(serializers.ModelSerializer):
     brand_name = serializers.CharField(source="brand.name", read_only=True)
     purge_on = serializers.SerializerMethodField()
     days_until_purge = serializers.SerializerMethodField()
+    item_type_id = serializers.IntegerField(read_only=True, allow_null=True)
+    size_chart_name = serializers.CharField(source="item_type.name", read_only=True, allow_null=True)
 
     class Meta:
         model = Item
@@ -88,7 +91,8 @@ class ItemSerializer(serializers.ModelSerializer):
             "type",
             "price",
             "description",
-            "category",
+            "item_type_id",
+            "size_chart_name",
             "fabric",
             "brand_id",
             "brand_name",
@@ -101,7 +105,6 @@ class ItemSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if instance.item_type_id:
-            data["item_type_id"] = instance.item_type_id
             data.update(item_ranges(data["variants"]))
         return data
 
@@ -142,7 +145,6 @@ class ItemVariantRequestSerializer(serializers.Serializer):
 class CreateItemSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100)
     description = serializers.CharField(required=False, default="")
-    category = serializers.CharField(max_length=100, required=False, allow_blank=True)
     fabric = serializers.CharField(max_length=150, required=False, allow_blank=True)
     price = serializers.DecimalField(max_digits=10, decimal_places=2)
     type = serializers.CharField(max_length=60, required=False)
@@ -155,18 +157,25 @@ class CreateItemSerializer(serializers.Serializer):
 
     def validate(self, data):
         request_user = self.context["request"].user
-        brand_id = data.get("brand_id") if request_user.is_superuser else request_user.brand_id
+        if request_user.is_superuser:
+            brand_id = data.get("brand_id", getattr(self.instance, "brand_id", None))
+        else:
+            brand_id = request_user.brand_id
         configured_id = data.get("item_type_id") or getattr(self.instance, "item_type_id", None)
         item_type = data.get("type") or getattr(self.instance, "type", None)
         variants = data.get("variants") or ()
         if configured_id:
             configured = ItemType.objects.filter(pk=configured_id, brand_id=brand_id, is_active=True).first()
             if configured is None:
-                raise serializers.ValidationError({"item_type_id": "Item type is unavailable."})
-            if self.instance and self.instance.item_type_id != configured.pk and self.instance.variants.exists():
-                raise serializers.ValidationError({"item_type_id": "The stocked item's type cannot change."})
+                raise serializers.ValidationError({"item_type_id": "Size chart is unavailable."})
+            business = admin_business(request_user)
+            if business and configured.code != business:
+                raise serializers.ValidationError({"item_type_id": "Size chart is outside your catalogue scope."})
+            if self.instance and self.instance.item_type_id != configured.pk:
+                raise serializers.ValidationError({"item_type_id": "An existing product's size chart cannot be changed here."})
             data["item_type_id"] = configured.pk
             data["type"] = configured.code
+            selected_ranges = set()
             for variant in variants:
                 entries = variant.get("sizes") or ()
                 if variant.get("id") and entries:
@@ -176,13 +185,16 @@ class CreateItemSerializer(serializers.Serializer):
                 ids = [entry["size_range_id"] for entry in entries]
                 if len(ids) != len(set(ids)):
                     raise serializers.ValidationError({"sizes": "Enter each range once per variant."})
+                selected_ranges.update(ids)
+            if selected_ranges and SizeRange.objects.filter(
+                pk__in=selected_ranges, item_type=configured, use=SizeRange.Use.ITEM, is_active=True,
+            ).count() != len(selected_ranges):
+                raise serializers.ValidationError({"sizes": "Select current item ranges from this size chart."})
             return data
-        if brand_id and Brand.objects.filter(pk=brand_id, range_protocol_required=True).exists():
-            raise serializers.ValidationError({"item_type_id": "Configure and select an item type before saving."})
+        if self.instance is None:
+            raise serializers.ValidationError({"item_type_id": "Select a size chart before creating the product."})
         if item_type not in dict(Item.TYPE_CHOICES):
             raise serializers.ValidationError({"type": "Select a configured item type."})
-        if brand_id and ItemType.objects.filter(brand_id=brand_id, code=item_type).exists() and self.instance is None:
-            raise serializers.ValidationError({"item_type_id": "Select the configured item type ID."})
 
         for variant in variants:
             for size_data in variant.get("sizes", []):
@@ -230,7 +242,6 @@ class CreateItemSerializer(serializers.Serializer):
         item = Item.objects.create(
             name=validated_data["name"],
             description=validated_data.get("description", ""),
-            category=validated_data.get("category", ""),
             fabric=validated_data.get("fabric", ""),
             price=validated_data["price"],
             type=validated_data["type"],
@@ -313,7 +324,6 @@ class CreateItemSerializer(serializers.Serializer):
 
         instance.name = validated_data.get("name", instance.name)
         instance.description = validated_data.get("description", instance.description)
-        instance.category = validated_data.get("category", instance.category)
         instance.fabric = validated_data.get("fabric", instance.fabric)
         instance.price = validated_data.get("price", instance.price)
         instance.type = validated_data.get("type", instance.type)
@@ -391,12 +401,6 @@ class CreateItemSerializer(serializers.Serializer):
 
 
 UpdateItemSerializer = CreateItemSerializer
-
-
-class ItemCategorySerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ItemCategory
-        fields = ["id", "name"]
 
 
 class CustomerRequirementSerializer(serializers.Serializer):

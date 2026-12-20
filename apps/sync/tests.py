@@ -363,16 +363,13 @@ class ChangeLogTests(SyncTestBase):
         self.assertEqual(self.client.get("/api/sync/changes/", {"cursor": marker}).data["changes"], [])
 
     def test_shared_reference_mutations_publish_only_durable_invalidations(self):
-        from apps.items.models import ItemCategory
         from transports.models import Transport
 
         other = Brand.objects.create(name="Other reference reader")
         with transaction.atomic():
-            category = ItemCategory.objects.create(name="Reference test category")
             transport = Transport.objects.create(name="Reference test transport")
             transport.is_active = False
             transport.save(update_fields=["is_active"])
-            category.delete()
         with transaction.atomic():
             Transport.objects.create(name="Rolled back reference")
             transaction.set_rollback(True)
@@ -380,10 +377,8 @@ class ChangeLogTests(SyncTestBase):
         for company in (self.brand, other):
             changes = SyncChange.objects.filter(company_id=company.pk).order_by("seq")
             self.assertEqual(list(changes.values_list("entity", "scope", "entity_id", "action")), [
-                ("item_category", "company", "0", "invalidated"),
                 ("transport", "company", "0", "invalidated"),
                 ("transport", "company", "0", "invalidated"),
-                ("item_category", "company", "0", "invalidated"),
             ])
 
     def test_tally_configuration_and_fleet_pause_events_are_administrator_only(self):

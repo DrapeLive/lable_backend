@@ -3080,8 +3080,8 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
             and (not order_item.variant_id or order_item.variant.item_id == stock_item.pk)
         )):
             candidates = configs.filter(item=stock_item)
-            if not candidates.exists() and (stock_item.category or not require_explicit):
-                candidates = configs.filter(item__isnull=True, category=stock_item.category)
+            if not candidates.exists() and (stock_item.size_chart_key or not require_explicit):
+                candidates = configs.filter(item__isnull=True, category=stock_item.size_chart_key)
             if require_explicit:
                 if shared_id:
                     candidates = candidates.filter(verified_stock_master_id=shared_id)
@@ -3150,7 +3150,7 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
             "cess_rate": str(config.cess_rate) if config and config.cess_rate is not None and (
                 not require_explicit or verified
             ) else item.get("cess_rate"),
-            "category": order_item.item.category if order_item and order_item.item_id else item.get("category", ""),
+            "category": order_item.item.size_chart_key if order_item and order_item.item_id else item.get("category", ""),
         })
         if shared_id and not require_explicit:
             frozen.update({

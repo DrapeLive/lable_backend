@@ -223,8 +223,12 @@ def _destination(brand, *, preparation_id, retirement_id, revision, dataset_id, 
         company=brand, connection=technical, is_active=True, mapping_status="VERIFIED",
         verified_stock_master__company=brand, verified_stock_master__connection=technical,
     )
-    missing_categories = sorted(set(Item.objects.filter(brand=brand).exclude(category="").values_list("category", flat=True))
-                                - set(mapping.filter(item__isnull=True).values_list("category", flat=True)))
+    mapped_charts = set(mapping.filter(item__isnull=True).values_list("category", flat=True))
+    missing_categories = sorted(
+        name for chart_id, name in Item.objects.filter(brand=brand, item_type_id__isnull=False)
+        .order_by().values_list("item_type_id", "item_type__name").distinct()
+        if f"size-chart:{chart_id}" not in mapped_charts
+    )
     readiness.update({
         "challenge_id": challenge_id, "evidence_id": proof.pk, "verified_guid": str(company_guid),
         "connector_id": str(connector.identifier), "credential_fingerprint": proof.challenge.credential_fingerprint,

@@ -22,18 +22,17 @@ from apps.agents.models import Agent, AgentItem
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import commercial_operation
 from apps.orders.models import OrderItem
-from apps.orders.utils import SIZE_MAPPING
+from apps.orders.utils import PIECE_COUNT, SIZE_MAPPING
 from apps.sync.events import defer_publication_changes, flush_publication_changes, pruned_through, tail_cursor
 from apps.sync.models import SyncChange
 
-from .models import Item, ItemCategory, ItemVariant, ItemVariantSize, SizeRange
-from .size_charts import adjust_range, item_ranges, resolve_range, variant_ranges
+from .models import Item, ItemVariant, ItemVariantSize, SizeRange
+from .size_charts import adjust_range, item_ranges, ranges_for_type, resolve_range, variant_ranges
 from .catalogue_sync import catalogue_page
 from .serializers import (
     CreateItemSerializer,
     CustomerRequirementSerializer,
     ItemSerializer,
-    ItemCategorySerializer,
     ItemVariantSerializer,
     UpdateItemSerializer,
 )
@@ -145,7 +144,7 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
     start = (page - 1) * page_size
     end = start + page_size
     items = []
-    qs = qs.order_by("id")[start:end].prefetch_related(
+    qs = qs.select_related("item_type").order_by("id")[start:end].prefetch_related(
         "variants__sizes" if variants is None else Prefetch("variants", queryset=variants, to_attr="sync_variants")
     )
     for item in qs:
@@ -164,7 +163,8 @@ def _sync_items_payload(request, qs, page, page_size, *, variants=None):
                 "rev": revision.isoformat(),
                 "name": item.name,
                 "type": item.type,
-                "category": item.category,
+                "item_type_id": item.item_type_id,
+                "size_chart_name": item.item_type.name if item.item_type_id else None,
                 **({"description": item.description} if variants is not None else {}),
                 "fabric": item.fabric,
                 "price": str(item.price),
@@ -225,7 +225,7 @@ class InventoryWriteMixin(CommercialWriteMixin):
 
 
 class ItemViewSet(InventoryWriteMixin, ModelViewSet):
-    queryset = Item.objects.prefetch_related("variants__sizes").all()
+    queryset = Item.objects.select_related("item_type").prefetch_related("variants__sizes").all()
     serializer_class = ItemSerializer
 
     def get_permissions(self):
@@ -239,7 +239,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         cutoff = timezone.now() - timedelta(days=settings.ARCHIVE_AFTER_DAYS)
         user = self.request.user
         variants = ItemVariant.objects.prefetch_related("sizes")
-        items = Item.objects.all()
+        items = Item.objects.select_related("item_type")
         if user.role == "AGENT":
             assigned = AgentItem.objects.filter(agent__user=user, agent__is_active=True)
             items = items.filter(pk__in=assigned.values("variant__item_id"))
@@ -290,6 +290,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 request.user,
             )
             .filter(is_deleted=False)
+            .select_related("item_type")
             .order_by("-id")
         )
         if request.user.role == "AGENT":
@@ -308,13 +309,18 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         result = []
         for item in items:
             variants = []
+            total_pieces = 0
+            configured_ranges = ranges_for_type(item.item_type) if item.item_type_id else []
+            legacy_piece_counts = PIECE_COUNT.get(item.type, {})
             for variant in item.stock_variants:
                 if item.item_type_id:
+                    stock = variant_ranges(variant, ranges=configured_ranges)
+                    total_pieces += stock["total_stock"]
                     variants.append({
                         "id": variant.pk, "qr_code": str(variant.qr_code),
                         "image": variant_media_url(request, variant.image.url) if variant.image else None,
                         "display_order": variant.display_order,
-                        **variant_ranges(variant),
+                        **stock,
                     })
                     continue
                 sizes = [
@@ -325,6 +331,10 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                     }
                     for s in variant.sizes.all()
                 ]
+                total_pieces += sum(
+                    size["stock"] * legacy_piece_counts.get(size["size_range"], size["size_range"].count(",") + 1)
+                    for size in sizes
+                )
                 variants.append(
                     {
                         "id": variant.id,
@@ -343,9 +353,15 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                     "id": item.id,
                     "name": item.name,
                     "type": item.type,
-                    "category": item.category,
+                    "item_type_id": item.item_type_id,
+                    "size_chart_name": item.item_type.name if item.item_type_id else None,
                     "fabric": item.fabric,
                     "price": str(item.price),
+                    "inventory_totals": {
+                        "stock": sum(variant["total_stock"] for variant in variants),
+                        "pieces": total_pieces,
+                        "value": str(item.price * total_pieces),
+                    },
                     "image": variants[0]["image"] if variants else None,
                     "variants": variants,
                     **(item_ranges(variants) if item.item_type_id else {}),
@@ -383,6 +399,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         if request.query_params.get("protocol") == "2":
             items = filter_items_by_business(Item.objects.all(), request.user).filter(is_deleted=False)
             return catalogue_page(request, items, min(page_size, 100), _sync_items_payload, {
+                "size_chart_metadata": 1,
                 "item_creation_sizes_by_type": ITEM_CREATION_SIZES_BY_TYPE,
                 "order_creation_sizes_by_type": ORDER_CREATION_SIZES_BY_TYPE,
             })
@@ -570,7 +587,8 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
                 "price": item.price,
                 "type": item.type,
                 "description": item.description,
-                "category": item.category,
+                "item_type_id": item.item_type_id,
+                "size_chart_name": item.item_type.name if item.item_type_id else None,
                 "fabric": item.fabric,
                 "variants": response_variants,
                 **(item_ranges(response_variants) if item.item_type_id else {}),
@@ -721,34 +739,6 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         )
 
 
-class ItemCategoryViewSet(ModelViewSet):
-    queryset = ItemCategory.objects.all()
-    serializer_class = ItemCategorySerializer
-
-    def get_queryset(self):
-        company_id = self.request.user.brand_id
-        return self.queryset.filter(brand_id=company_id) if company_id else self.queryset.none()
-
-    def perform_create(self, serializer):
-        company_id = self.request.user.brand_id
-        if not company_id:
-            raise serializers.ValidationError({"name": "An active company is required."})
-        if self.get_queryset().filter(name=serializer.validated_data["name"]).exists():
-            raise serializers.ValidationError({"name": "This category already exists."})
-        serializer.save(brand_id=company_id)
-
-    def perform_update(self, serializer):
-        name = serializer.validated_data.get("name")
-        if name and self.get_queryset().exclude(pk=serializer.instance.pk).filter(name=name).exists():
-            raise serializers.ValidationError({"name": "This category already exists."})
-        serializer.save()
-
-    def get_permissions(self):
-        if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:
-            return [IsCompanyOperator()]
-        return [IsAuthenticated()]
-
-
 class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
     queryset = (
         ItemVariant.objects.prefetch_related("sizes")
@@ -772,7 +762,7 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="all")
     def get_all_variants(self, request):
         variants = filter_items_by_business(
-            ItemVariant.objects.select_related("item").prefetch_related("sizes"),
+            ItemVariant.objects.select_related("item__item_type").prefetch_related("sizes"),
             request.user,
         ).filter(item__is_deleted=False)
 
@@ -787,6 +777,7 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
                 result.append({
                     "id": variant.pk, "item_id": variant.item_id, "item_name": variant.item.name,
                     "item_type": variant.item.type, "item_price": str(variant.item.price),
+                    "size_chart_name": variant.item.item_type.name,
                     "qr_code": str(variant.qr_code),
                     "image": variant_media_url(request, variant.image.url) if variant.image else None,
                     **ranges,
@@ -824,12 +815,18 @@ class SizeRangesAPIView(APIView):
     permission_classes = [IsAgentOrAdmin]
 
     def get(self, request):
-        if request.user.brand_id and request.user.brand.range_protocol_required:
-            return Response({"item_creation_sizes_by_type": {}, "order_creation_sizes_by_type": {}})
+        item_sizes = ITEM_CREATION_SIZES_BY_TYPE
+        order_sizes = ORDER_CREATION_SIZES_BY_TYPE
+        user = request.user
+        if user.brand_id and user.brand.range_protocol_required:
+            legacy_products = Item.objects.filter(item_type__isnull=True, is_deleted=False)
+            legacy_types = set(filter_items_by_business(legacy_products, user).values_list("type", flat=True).distinct())
+            item_sizes = {code: sizes for code, sizes in item_sizes.items() if code in legacy_types}
+            order_sizes = {code: sizes for code, sizes in order_sizes.items() if code in legacy_types}
         return Response(
             {
-                "item_creation_sizes_by_type": ITEM_CREATION_SIZES_BY_TYPE,
-                "order_creation_sizes_by_type": ORDER_CREATION_SIZES_BY_TYPE,
+                "item_creation_sizes_by_type": item_sizes,
+                "order_creation_sizes_by_type": order_sizes,
             }
         )
 

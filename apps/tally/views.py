@@ -2992,17 +2992,13 @@ class AdminStockMasterAutoMatchView(AccountingAdminWriteMixin, APIView):
         )
         apply = bool(request.data.get("apply", False))
 
-        # Create category-level configurations from StockFlow item categories
-        # so the Admin never has to map every individual garment design.
+        # Use stable chart keys for reusable stock master configurations.
         created_configs = 0
         if request.data.get("create_categories", True):
-            from apps.items.models import Item
-            categories = (
-                Item.objects.filter(brand=company, is_deleted=False)
-                .exclude(category="")
-                .values_list("category", flat=True)
-                .distinct()
-            )
+            from apps.items.models import ItemType
+
+            charts = ItemType.objects.filter(brand=company, is_active=True)
+            categories = {f"size-chart:{chart.pk}": chart.name for chart in charts}
             existing = set(
                 accounting(TallyStockMasterConfiguration.objects.all(), company).filter(
                     connection=connection, item__isnull=True, is_active=True
@@ -3014,7 +3010,7 @@ class AdminStockMasterAutoMatchView(AccountingAdminWriteMixin, APIView):
                     connection=connection,
                     item=None,
                     category=category,
-                    description=category,
+                    description=categories[category],
                     hsn="",
                     unit="",
                     mapping_status="MAPPING_REQUIRED",
@@ -3054,7 +3050,8 @@ class AdminStockMasterAutoMatchView(AccountingAdminWriteMixin, APIView):
         }
 
         for config in configs:
-            key = (config.category or config.description).strip().lower()
+            name = config.description if config.category.startswith("size-chart:") else config.category or config.description
+            key = name.strip().lower()
             matches = name_to_masters.get(key, [])
             if not matches:
                 status_value = (

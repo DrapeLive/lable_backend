@@ -17,7 +17,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.agents.models import Agent, AgentItem
 from apps.business.models import Brand
 from apps.customers.models import Customer
-from apps.items.models import Item, ItemVariant, ItemVariantSize
+from apps.items.models import Item, ItemType, ItemVariant, ItemVariantSize
 from apps.orders.models import DispatchInvoice, LocalOrderSubmission, Order, OrderItem
 from apps.orders.serializers import DispatchInvoiceSerializer, OrderSerializer
 from apps.orders.utils import get_piece_count
@@ -1407,7 +1407,7 @@ class AnalyticsAgentBreakdownTests(DraftTestBase):
 
 
 class AnalyticsItemBreakdownTests(DraftTestBase):
-    """item_analytics groups placed order items by category and fabric."""
+    """item_analytics groups placed order items by size chart and fabric."""
 
     analytics_url = "/api/dashboard/analytics/"
 
@@ -1426,13 +1426,16 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
             item_type=item_type,
         )
 
+    def _chart(self, name):
+        return ItemType.objects.get_or_create(brand=self.brand, code=name.lower(), defaults={"name": name})[0]
+
     def _make_item(self, name, price, category, fabric, item_type="gents"):
         item = Item.objects.create(
             name=name,
             price=price,
             type=item_type,
             brand=self.brand,
-            category=category,
+            item_type=self._chart(category),
             fabric=fabric,
         )
         variant = ItemVariant.objects.create(item=item, display_order="201")
@@ -1476,25 +1479,25 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
             "distinct_items": 3,
         })
 
-        categories = {row["name"]: row for row in breakdown["categories"]}
+        categories = {row["name"]: row for row in breakdown["size_charts"]}
         self.assertEqual(categories["Shirts"], {
             "name": "Shirts", "pieces": 17, "sales": 3400.0,
         })
         self.assertEqual(categories["Trousers"], {
             "name": "Trousers", "pieces": 5, "sales": 2000.0,
         })
-        self.assertEqual(categories["Uncategorized"], {
-            "name": "Uncategorized", "pieces": 6, "sales": 3000.0,
+        self.assertEqual(categories["No size chart"], {
+            "name": "No size chart", "pieces": 6, "sales": 3000.0,
         })
         self.assertEqual(
-            sum(row["pieces"] for row in breakdown["categories"]),
+            sum(row["pieces"] for row in breakdown["size_charts"]),
             breakdown["summary"]["total_pieces"],
         )
         self.assertAlmostEqual(
-            sum(row["sales"] for row in breakdown["categories"]),
+            sum(row["sales"] for row in breakdown["size_charts"]),
             breakdown["summary"]["total_sales"],
         )
-        self.assertEqual(breakdown["categories"][0]["name"], "Shirts")
+        self.assertEqual(breakdown["size_charts"][0]["name"], "Shirts")
 
         fabrics = {row["name"]: row for row in breakdown["fabrics"]}
         self.assertEqual(fabrics["Cotton"], {
@@ -1516,7 +1519,7 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
         )
 
     def test_breakdown_excludes_drafts_and_out_of_range_orders(self):
-        self.item.category = "Shirts"
+        self.item.item_type = self._chart("Shirts")
         self.item.fabric = "Cotton"
         self.item.save()
 
@@ -1541,7 +1544,7 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
             "total_sales": 3000.0,
             "distinct_items": 1,
         })
-        self.assertEqual([row["name"] for row in breakdown["categories"]],
+        self.assertEqual([row["name"] for row in breakdown["size_charts"]],
                          ["Shirts"])
         self.assertEqual([row["name"] for row in breakdown["fabrics"]],
                          ["Cotton"])
@@ -1555,7 +1558,7 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
         )
 
     def test_breakdown_scopes_to_admin_business(self):
-        self.item.category = "Gents"
+        self.item.item_type = self._chart("Gents")
         self.item.fabric = "Cotton"
         self.item.save()
 
@@ -1580,7 +1583,7 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
             "total_sales": 4500.0,
             "distinct_items": 1,
         })
-        self.assertEqual([row["name"] for row in gents["categories"]],
+        self.assertEqual([row["name"] for row in gents["size_charts"]],
                          ["Gents"])
 
         kids_admin = User.objects.create_user(
@@ -1597,7 +1600,7 @@ class AnalyticsItemBreakdownTests(DraftTestBase):
             "total_sales": 1800.0,
             "distinct_items": 1,
         })
-        self.assertEqual([row["name"] for row in kids["categories"]],
+        self.assertEqual([row["name"] for row in kids["size_charts"]],
                          ["Kids"])
 
 

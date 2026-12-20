@@ -19,7 +19,7 @@ PATH = "SET search_path = pg_catalog, public, pg_temp SET TimeZone = 'UTC' SET D
 
 def source_tables():
     labels = set(FIELDS) | set(PERMANENT) | {
-        "business.Brand", "business.CommercialDataset", "items.ItemCategory", "transports.Transport",
+        "business.Brand", "business.CommercialDataset", "transports.Transport",
     }
     return sorted(apps.get_model(label)._meta.db_table for label in labels)
 

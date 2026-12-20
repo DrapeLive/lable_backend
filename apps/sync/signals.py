@@ -41,8 +41,6 @@ def _item_company(item):
     return item.brand_id or 0
 
 
-@receiver(post_save, sender="items.ItemCategory")
-@receiver(post_delete, sender="items.ItemCategory")
 @receiver(post_save, sender="transports.Transport")
 @receiver(post_delete, sender="transports.Transport")
 def shared_reference_changed(sender, instance, raw=False, **kwargs):
@@ -50,7 +48,7 @@ def shared_reference_changed(sender, instance, raw=False, **kwargs):
         return
     from apps.business.models import Brand
 
-    entity = "item_category" if sender._meta.label_lower == "items.itemcategory" else "transport"
+    entity = "transport"
     # These two reference tables are already shared by the read APIs. Publish only
     # the invalidation, with one cursor in each Brand's existing feed.
     for brand_id in Brand.objects.filter(is_active=True).values_list("pk", flat=True).order_by("pk").iterator():

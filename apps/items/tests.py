@@ -20,7 +20,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.agents.models import Agent
 from apps.business.models import Brand
 from apps.customers.models import Customer
-from apps.items.models import Item, ItemVariant, ItemVariantSize
+from apps.items.models import Item, ItemType, ItemVariant, ItemVariantSize, SizeRange
 from apps.items.services import (
     delete_item_keep_history,
     purge_archived_items,
@@ -1401,26 +1401,22 @@ class ItemEditMatrixAPITests(TestCase):
         self.assertEqual(self.item.name, "Renamed")
         self.assertEqual(str(self.item.price), "399.50")
 
-    def test_edit_omitting_category_and_fabric_keeps_existing_values(self):
-        self.item.category = "Shirts"
+    def test_edit_omitting_fabric_keeps_existing_value(self):
         self.item.fabric = "Cotton"
-        self.item.save(update_fields=["category", "fabric"])
+        self.item.save(update_fields=["fabric"])
 
         resp = self._put([self._variant_payload()])
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.item.refresh_from_db()
-        self.assertEqual(self.item.category, "Shirts")
         self.assertEqual(self.item.fabric, "Cotton")
 
-    def test_edit_explicit_empty_category_and_fabric_clears_them(self):
-        self.item.category = "Shirts"
+    def test_edit_explicit_empty_fabric_clears_it(self):
         self.item.fabric = "Cotton"
-        self.item.save(update_fields=["category", "fabric"])
+        self.item.save(update_fields=["fabric"])
 
-        resp = self._put([self._variant_payload()], category="", fabric="")
+        resp = self._put([self._variant_payload()], fabric="")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.item.refresh_from_db()
-        self.assertEqual(self.item.category, "")
         self.assertEqual(self.item.fabric, "")
 
     # ── variant add / remove ─────────────────────────────────────────────────
@@ -1583,6 +1579,14 @@ class ItemCreateMultipartAPITests(TestCase):
             brand=self.brand,
         )
         self.client.credentials(**get_auth_header(self.admin_user))
+        self.chart = ItemType.objects.create(brand=self.brand, code="kids", name="Kids",
+                                             sizes=["20", "26", "32"])
+        self.ranges = [
+            SizeRange.objects.create(item_type=self.chart, use="item", label=label, members=[member])
+            for label, member in [("20-24", "20"), ("26-30", "26"), ("32-36", "32")]
+        ]
+        SizeRange.objects.create(item_type=self.chart, use="order", label="20-36", members=self.chart.sizes)
+
 
         self._media = tempfile.mkdtemp(prefix="items-create-media-")
         self.addCleanup(shutil.rmtree, self._media, True)
@@ -1600,24 +1604,24 @@ class ItemCreateMultipartAPITests(TestCase):
             "name": "Web Created",
             "description": "from the web wizard",
             "price": "499.99",
-            "type": "kids",
+            "item_type_id": str(self.chart.pk),
             "variants[0]display_order": "1",
             "variants[0]image": self._upload("one.jpg"),
-            "variants[0]sizes[0]size": "20-24",
-            "variants[0]sizes[0]stock": "5",
-            "variants[0]sizes[1]size": "26-30",
-            "variants[0]sizes[1]stock": "6",
+            "variants[0]sizes[0]size_range_id": str(self.ranges[0].pk),
+            "variants[0]sizes[0]quantity": "5",
+            "variants[0]sizes[1]size_range_id": str(self.ranges[1].pk),
+            "variants[0]sizes[1]quantity": "6",
             "variants[1]display_order": "2",
             "variants[1]image": self._upload("two.jpg"),
-            "variants[1]sizes[0]size": "32-36",
-            "variants[1]sizes[0]stock": "7",
+            "variants[1]sizes[0]size_range_id": str(self.ranges[2].pk),
+            "variants[1]sizes[0]quantity": "7",
         }
         resp = self.client.post("/api/items/", data, format="multipart")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
         item = Item.objects.get(name="Web Created")
         self.assertEqual(item.variants.count(), 2)
-        self.assertEqual(item.category, "")
+        self.assertEqual(item.item_type_id, self.chart.pk)
         self.assertEqual(item.fabric, "")
         for variant in item.variants.all():
             self.assertTrue(bool(variant.image))
@@ -1625,19 +1629,19 @@ class ItemCreateMultipartAPITests(TestCase):
                 self.assertLessEqual(max(stored.size), 1024)
                 self.assertGreater(min(stored.size), 0)
 
-    def test_multipart_create_with_category_and_fabric(self):
+    def test_multipart_create_with_size_chart_and_fabric(self):
         data = {
-            "name": "Categorised",
-            "category": "Shirts",
+            "name": "Configured garment",
             "fabric": "Cotton",
             "price": "299.00",
-            "type": "kids",
-            "variants[0]sizes[0]size": "20-24",
-            "variants[0]sizes[0]stock": "3",
+            "item_type_id": str(self.chart.pk),
+            "variants[0]sizes[0]size_range_id": str(self.ranges[0].pk),
+            "variants[0]sizes[0]quantity": "3",
         }
         resp = self.client.post("/api/items/", data, format="multipart")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
-        item = Item.objects.get(name="Categorised")
-        self.assertEqual(item.category, "Shirts")
+        item = Item.objects.get(name="Configured garment")
+        self.assertEqual(resp.data["size_chart_name"], "Kids")
+        self.assertEqual(item.item_type_id, self.chart.pk)
         self.assertEqual(item.fabric, "Cotton")

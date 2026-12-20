@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError as ApiValidationError
 from rest_framework.test import APIClient
 
+from apps.tally.catalogue_test_fixtures import size_chart
 from apps.agents.models import Agent, AgentItem
 from apps.business.datasets import advance_workspace_revision, operating_context
 from apps.business.historical_ownership import canonical_digest
@@ -95,7 +96,7 @@ class ActivationFixture(TransactionTestCase):
             customer=self.customer, ledger=self.ledger, idempotency_key="3c-archived-job",
             invoice_snapshot=snapshot, status="VALIDATION_ONLY",
         )
-        item = Item.objects.create(brand=self.brand, name="Inventory sample", price="25.00", category="Shirts")
+        item = Item.objects.create(brand=self.brand, name="Inventory sample", price="25.00", item_type=size_chart(self.brand, 'Shirts'))
         self.variant = ItemVariant.objects.create(item=item, image="synthetic/fixture.jpg")
         self.stock = ItemVariantSize.objects.create(item_variant=self.variant, size="38", stock=37)
         self.permanent = AgentItem.objects.create(agent=self.agent, variant=self.variant)
@@ -180,7 +181,7 @@ class ActivationTests(ActivationFixture):
         item.refresh_from_db()
         reserved_line = OrderItem.objects.create(order=pending, item=item, variant=self.variant, quantity=2,
                                                  packed_quantity=1, stock_reserved=True)
-        permanent_before = (item.pk, item.price, item.category, self.variant.qr_code, self.variant.image.name)
+        permanent_before = (item.pk, item.price, item.size_chart_key, self.variant.qr_code, self.variant.image.name)
         item_hash = canonical_digest(self.invoice.item_snapshot)
         old_headers = headers(self.brand)
         ticket = issue_ticket(self.admin)
@@ -298,7 +299,7 @@ class ActivationTests(ActivationFixture):
         item.refresh_from_db()
         self.variant.refresh_from_db()
         self.invoice.refresh_from_db()
-        self.assertEqual((item.pk, item.price, item.category, self.variant.qr_code, self.variant.image.name), permanent_before)
+        self.assertEqual((item.pk, item.price, item.size_chart_key, self.variant.qr_code, self.variant.image.name), permanent_before)
         self.assertEqual(Order.objects.get(pk=split.pk).split_from_id, self.order.pk)
         self.assertEqual(canonical_digest(self.invoice.item_snapshot), item_hash)
         print("PHASE3C_EXAMPLE " + json.dumps(observations, sort_keys=True))
@@ -310,7 +311,7 @@ class ActivationTests(ActivationFixture):
         observations["audit_operations"].update(A_retired_again=next_retired["operation_id"],
                                                 A_restored_again=again["operation_id"])
         observations["preserved"].update(
-            item_id=item.pk, selling_price=str(item.price), category=item.category, qr_code=str(self.variant.qr_code),
+            item_id=item.pk, selling_price=str(item.price), category=item.size_chart_key, qr_code=str(self.variant.qr_code),
             image=self.variant.image.name, split_order_id=split.pk, split_from_id=self.order.pk,
             item_snapshot_sha256=item_hash, invoice_number=self.invoice.invoice_number, user_id=self.agent.user_id,
         )

@@ -443,7 +443,7 @@ class HealthProjection:
             ).filter(Q(external_identity=identity) | Q(observed_identity=identity))
         configs = TallyStockMasterConfiguration.objects.filter(connection=connection, is_active=True).filter(
             Q(item_id__in=[item.pk for item in items])
-            | Q(item__isnull=True, category__in={item.category for item in items if item.category})
+            | Q(item__isnull=True, category__in={item.size_chart_key for item in items if item.size_chart_key})
         ).select_related("verified_stock_master").annotate(
             ambiguous=Exists(peers), rank=Window(expression=RowNumber(), partition_by=["item_id", "category"],
                                                 order_by="pk"),
@@ -452,10 +452,10 @@ class HealthProjection:
         for config in configs:
             matches[("item", config.item_id) if config.item_id else ("category", config.category)].append(config)
         for item in items:
-            candidates = matches[("item", item.pk)] or matches[("category", item.category)]
+            candidates = matches[("item", item.pk)] or matches[("category", item.size_chart_key)]
             config = candidates[0] if len(candidates) == 1 else None
             master = config.verified_stock_master if config else None
-            reference = {"category": item.category, "mapping_id": config.pk if config and config.company_id == self.company.pk else None,
+            reference = {"category": item.size_chart_key, "mapping_id": config.pk if config and config.company_id == self.company.pk else None,
                          "run_id": run.pk if run else None, "mapping_as_of": config.updated_at
                          if config and config.company_id == self.company.pk else None}
             if master and master.company_id == self.company.pk and master.connection_id == connection.pk:

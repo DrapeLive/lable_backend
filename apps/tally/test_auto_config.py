@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework import status
 
-from apps.items.models import Item
+from apps.items.models import Item, ItemType
 from apps.orders.models import DispatchInvoice, Order
 from apps.tally.models import (
     TallyCompanyConnection,
@@ -227,17 +227,14 @@ class RefreshConfigStateTests(TallyTestBase):
         self.assertEqual(state, "VERIFIED")
 
 
-class CategoryStockMappingTests(TallyTestBase):
+class SizeChartStockMappingTests(TallyTestBase):
     def setUp(self):
         super().setUp()
-        Item.objects.create(
-            name="Design A", type="kids", price=Decimal("330"),
-            category="Shirts", brand=self.company,
-        )
-        Item.objects.create(
-            name="Design B", type="kids", price=Decimal("330"),
-            category="Pants", brand=self.company,
-        )
+        self.shirts = ItemType.objects.create(brand=self.company, code="shirts", name="Shirts")
+        pants = ItemType.objects.create(brand=self.company, code="pants", name="Pants")
+        for chart in (self.shirts, pants):
+            Item.objects.create(name=f"Design {chart.name}", type=chart.code, price=Decimal("330"),
+                                item_type=chart, brand=self.company)
         self.shirts_master = TallyStockMaster.objects.create(
             company=self.company,
             connection=self.connection,
@@ -263,7 +260,7 @@ class CategoryStockMappingTests(TallyTestBase):
             format="json",
         )
 
-    def test_category_configs_created_and_matched(self):
+    def test_size_chart_configs_created_and_matched(self):
         response = self.auto_match(apply=True)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.data
@@ -273,7 +270,7 @@ class CategoryStockMappingTests(TallyTestBase):
         # "Pants" exists only as a stock group, which is not invoiceable.
         self.assertEqual(statuses["Pants"], "group_not_invoiceable")
         config = TallyStockMasterConfiguration.objects.get(
-            connection=self.connection, category="Shirts"
+            connection=self.connection, category=f"size-chart:{self.shirts.pk}"
         )
         self.assertEqual(config.mapping_status, "UNVERIFIED")
         self.assertEqual(config.verified_tally_identity, "sm-shirts")
@@ -286,7 +283,7 @@ class CategoryStockMappingTests(TallyTestBase):
         statuses = {d["description"]: d["status"] for d in response.data["details"]}
         self.assertEqual(statuses["Shirts"], "master_incomplete")
         config = TallyStockMasterConfiguration.objects.get(
-            connection=self.connection, category="Shirts"
+            connection=self.connection, category=f"size-chart:{self.shirts.pk}"
         )
         self.assertEqual(config.mapping_status, "MAPPING_REQUIRED")
 
@@ -304,7 +301,8 @@ class CategoryStockMappingTests(TallyTestBase):
     def test_other_company_items_are_ignored(self):
         Item.objects.create(
             name="Foreign", type="kids", price=Decimal("10"),
-            category="Foreign", brand=self.other_company,
+            item_type=ItemType.objects.create(brand=self.other_company, code="foreign", name="Foreign"),
+            brand=self.other_company,
         )
         response = self.auto_match(apply=True)
         self.assertEqual(response.data["created_configs"], 2)

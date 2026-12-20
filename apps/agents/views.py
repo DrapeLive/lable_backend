@@ -1,6 +1,6 @@
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -17,7 +17,7 @@ from apps.accounts.permissions import (
 from apps.items.models import ItemVariant
 from apps.notification.utils import notify_user_safely
 from apps.orders.models import Order
-from apps.sync.events import defer_publication_changes, record_change
+from apps.sync.events import defer_publication_changes
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import operating_context
 from apps.business.subscriptions import require_capacity
@@ -25,7 +25,7 @@ from apps.tally.customer_workflow import company_customers
 from apps.tally.permissions import admin_company
 
 from .models import Agent, AgentItem
-from .serializers import AgentItemListSerializer, AgentSerializer
+from .serializers import AgentItemListSerializer, AgentSerializer, InactiveAgentSerializer
 
 
 def _catalog_agent(request, agent_id, *, write=False):
@@ -53,7 +53,7 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
         return admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
 
     def commercial_write(self, request):
-        return request.method == "DELETE"
+        return self.action in ("destroy", "activation")
 
     def get_queryset(self):
         user = self.request.user
@@ -84,63 +84,51 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
         orders_count = (
             context.scope(Order.objects.filter(agent=agent, customer__in=customers)).exclude(status="DRAFT").count()
         )
-        other_agents = self.get_queryset().exclude(id=agent.id) if request.user.role == "ADMIN" else Agent.objects.none()
-        transferable_agents = [
-            {"id": a.id, "name": a.user.username} for a in other_agents
-        ]
         return Response(
             {
                 "customers_count": customers_count,
                 "orders_count": orders_count,
-                "transferable_agents": transferable_agents,
+                "transferable_agents": [],
             }
         )
 
-    @transaction.atomic
+    @action(detail=False, methods=["get"])
+    def inactive(self, request):
+        agents = (Agent.objects.filter(user__brand=admin_company(request))
+                  .exclude(is_active=True, user__is_active=True)
+                  .select_related("user").order_by("-deactivated_at", "-pk"))
+        return Response(InactiveAgentSerializer(agents, many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def activation(self, request, pk=None):
+        serializer = AgentActivationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._set_active(request, pk, serializer.validated_data["active"])
+
     def destroy(self, request, *args, **kwargs):
+        if request.data.get("action", "deactivate") != "deactivate":
+            return Response({"error": "Use agent deactivation to keep the account history."}, status=400)
+        return self._set_active(request, kwargs["pk"], False)
+
+    @transaction.atomic
+    def _set_active(self, request, pk, active):
         company = admin_company(request)
-        pin_error = check_admin_pin(request)
+        pin_error = check_admin_pin(request, required=True)
         if pin_error:
             return pin_error
-
-        agent = self.get_object()
-        action_param = request.data.get("action", "deactivate")
-
-        if action_param == "transfer":
-            transfer_to_id = request.data.get("transfer_to_id")
-            if not transfer_to_id:
-                return Response(
-                    {"error": "transfer_to_id is required for transfer action."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            try:
-                target_agent = Agent.objects.get(
-                    id=transfer_to_id, user__brand=company, is_active=True, user__is_active=True,
-                )
-            except Agent.DoesNotExist:
-                return Response(
-                    {"error": "Target agent not found."},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-            customers = operating_context(company.pk).require().scope(company_customers(company.pk)).filter(
-                agent=agent, source="LEGACY",
-            )
-            if target_agent.pk == agent.pk or agent.customers.exclude(pk__in=customers).exists():
-                return Response({"error": "Customer ownership or Tally assignment requires review."}, status=409)
+        agent = get_object_or_404(
+            Agent.objects.select_related("user").select_for_update().filter(user__brand=company), pk=pk,
+        )
+        if active != agent.is_active or active != agent.user.is_active:
+            if active:
+                require_capacity(company.pk, "agents")
             with defer_publication_changes(company.pk):
-                transferred = list(customers.values_list("pk", "dataset_id"))
-                customers.update(agent=target_agent, company=company)
-                for customer_id, dataset_id in transferred:
-                    record_change(company.pk, "customer", customer_id, "invalidated", f"agent:{agent.pk}",
-                                  dataset_id=dataset_id)
-                    record_change(company.pk, "customer", customer_id, "updated", f"agent:{target_agent.pk}",
-                                  dataset_id=dataset_id)
-                agent.hard_delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
-
-        agent.soft_delete()
+                agent.set_active(active)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AgentActivationSerializer(serializers.Serializer):
+    active = serializers.BooleanField()
 
 
 class AgentDetail(APIView):

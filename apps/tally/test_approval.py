@@ -46,7 +46,6 @@ class ApprovalReadinessTests(TallyTestBase):
             name="Test Item",
             type="kids",
             price=Decimal("100"),
-            category="tops",
             brand=self.company,
         )
         stock_master = TallyStockMaster.objects.create(
@@ -373,10 +372,10 @@ class ApprovalReadinessTests(TallyTestBase):
             external_id="m-other", name="Item Other", hsn="6105", unit="NOS",
         )
         item_this = Item.objects.create(
-            name="Item This", type="kids", price=Decimal("100"), category="tops", brand=self.company,
+            name="Item This", type="kids", price=Decimal("100"), brand=self.company,
         )
         item_other = Item.objects.create(
-            name="Item Other", type="kids", price=Decimal("100"), category="tops", brand=self.company,
+            name="Item Other", type="kids", price=Decimal("100"), brand=self.company,
         )
         config_this = TallyStockMasterConfiguration.objects.create(
             company=self.company, connection=self.connection,
@@ -418,7 +417,7 @@ class ApprovalReadinessTests(TallyTestBase):
             external_id="m-other2", name="Item Other 2", hsn="6105", unit="NOS",
         )
         item_other = Item.objects.create(
-            name="Item Other 2", type="kids", price=Decimal("100"), category="tops", brand=self.company,
+            name="Item Other 2", type="kids", price=Decimal("100"), brand=self.company,
         )
         config_other = TallyStockMasterConfiguration.objects.create(
             company=self.company, connection=other_conn,
@@ -790,14 +789,12 @@ class EndToEndInvoiceIntegrityTests(TallyTestBase):
             name="Juniour Shirt",
             type="kids",
             price=Decimal("330"),
-            category="tops",
             brand=self.company,
         )
         self.item2 = Item.objects.create(
             name="Juniour Shirt Premium",
             type="kids",
             price=Decimal("350"),
-            category="tops",
             brand=self.company,
         )
 

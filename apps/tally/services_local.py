@@ -1844,7 +1844,7 @@ def resolve_invoice_stock_mappings(invoice, connection):
             .first()
         )
         config = None
-        if order_item:
+        if order_item and order_item.item_id:
             config = (
                 TallyStockMasterConfiguration.objects.filter(
                     connection=connection, item=order_item.item, is_active=True
@@ -1852,7 +1852,7 @@ def resolve_invoice_stock_mappings(invoice, connection):
                 or TallyStockMasterConfiguration.objects.filter(
                     connection=connection,
                     item__isnull=True,
-                    category=order_item.item.category,
+                    category=order_item.item.size_chart_key,
                     is_active=True,
                 ).first()
                 or TallyStockMasterConfiguration.objects.filter(
@@ -1892,7 +1892,7 @@ def resolve_invoice_stock_mappings(invoice, connection):
             "sgst_rate": gst_result.get("sgst_rate"),
             "igst_rate": gst_result.get("igst_rate"),
             "cess_rate": str(config.cess_rate) if config and config.cess_rate is not None else item.get("cess_rate"),
-            "category": order_item.item.category if order_item and order_item.item_id else item.get("category", ""),
+            "category": order_item.item.size_chart_key if order_item and order_item.item_id else item.get("category", ""),
         })
         if shared_id:
             frozen.update({

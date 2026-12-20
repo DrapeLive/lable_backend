@@ -53,10 +53,39 @@ class SaaSOperationsTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         return response.data
 
+    def test_new_products_require_a_chart_but_legacy_products_remain_editable(self):
+        from apps.items.models import Item, ItemVariant
+
+        response = self.client.post("/api/items/", {
+            "name": "New legacy product", "price": "200", "type": "gents", "variants": [],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("item_type_id", response.data)
+
+        product = Item.objects.create(brand=self.company, name="Existing product", price=200, type="gents")
+        Brand.objects.filter(pk=self.company.pk).update(range_protocol_required=True)
+        self.admin.refresh_from_db()
+        updated = self.client.patch(f"/api/items/{product.pk}/", {"name": "Renamed product"}, format="json")
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(updated.data["name"], "Renamed product")
+        self.assertIsNone(updated.data["item_type_id"])
+        self.assertIsNone(updated.data["size_chart_name"])
+        variant = ItemVariant.objects.create(item=product)
+        ItemVariantSize.objects.create(item_variant=variant, size="M,L,XL", stock=4)
+        stock = self.client.get(f"/api/items/stock-list/?item={product.pk}")
+        self.assertEqual(stock.status_code, 200, stock.data)
+        self.assertEqual(stock.data[0]["inventory_totals"], {"stock": 4, "pieces": 12, "value": "2400.00"})
+        legacy_ranges = self.client.get("/api/items/size-ranges")
+        self.assertEqual(legacy_ranges.status_code, 200, legacy_ranges.data)
+        self.assertIn("M,L,XL", legacy_ranges.data["order_creation_sizes_by_type"]["gents"])
+        self.assertNotIn("kids", legacy_ranges.data["order_creation_sizes_by_type"])
+
     def test_overlapping_ranges_and_cancellation_use_original_members(self):
         chart = self.create_chart()
         item = self.create_item(chart)
         variant = item["variants"][0]
+        self.assertEqual(item["size_chart_name"], "Shoes")
+        self.assertNotIn("category", item)
         self.assertNotIn("sizes", variant)
         self.assertEqual(item["order_creation_sizes"][0]["quantity"], 20)
         request = {
@@ -89,6 +118,9 @@ class SaaSOperationsTests(TestCase):
         self.assertEqual(dict(ItemVariantSize.objects.values_list("size", "stock")), {
             "20": 20, "22": 18, "24": 20,
         })
+        stock = self.client.get(f"/api/items/stock-list/?item={item['id']}")
+        self.assertEqual(stock.status_code, 200, stock.data)
+        self.assertEqual(stock.data[0]["inventory_totals"], {"stock": 58, "pieces": 58, "value": "11600.00"})
 
     def test_item_and_order_limits_and_tenant_scope(self):
         chart = self.create_chart()

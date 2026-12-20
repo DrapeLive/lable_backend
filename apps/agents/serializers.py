@@ -22,6 +22,7 @@ class VariantColorSerializer(serializers.Serializer):
     size_ranges = VariantSizeRangeSerializer(many=True, required=False)
     item_creation_sizes = serializers.ListField(required=False)
     order_creation_sizes = serializers.ListField(required=False)
+    total_stock = serializers.IntegerField(required=False)
     qr_code = serializers.CharField(allow_null=True)
     created_at = serializers.CharField(allow_null=True)
     display_order = serializers.CharField(allow_null=True)
@@ -31,6 +32,7 @@ class AgentItemListSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     type = serializers.CharField()
+    size_chart_name = serializers.CharField(allow_null=True)
     price = serializers.DecimalField(max_digits=10, decimal_places=2)
     variants = VariantColorSerializer(many=True)
 
@@ -66,6 +68,7 @@ class AgentItemListSerializer(serializers.Serializer):
                 "id": item.id,
                 "name": item.name,
                 "type": item.type,
+                "size_chart_name": item.item_type.name if item.item_type_id else None,
                 "price": item.price,
                 "variants": variants_data,
             }
@@ -89,6 +92,14 @@ class AgentUserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("id", "username", "email", "role", "display_name")
+
+
+class InactiveAgentSerializer(serializers.ModelSerializer):
+    user = AgentUserSerializer(read_only=True)
+
+    class Meta:
+        model = Agent
+        fields = ("id", "user", "contact", "deactivated_at")
 
 
 class AgentSerializer(serializers.ModelSerializer):
@@ -145,7 +156,7 @@ class AgentSerializer(serializers.ModelSerializer):
     def get_assigned_items(self, obj):
         request = self.context.get("request")
         qs = (
-            obj.assigned_items.select_related("variant__item")
+            obj.assigned_items.select_related("variant__item__item_type")
             .prefetch_related("variant__sizes")
             .filter(variant__item__is_deleted=False, variant__item__brand_id=obj.user.brand_id)
             .order_by("-created_at")

@@ -19,6 +19,7 @@ from django.core import signing
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
+from apps.tally.catalogue_test_fixtures import size_chart, size_chart_key
 from apps.business.datasets import advance_workspace_revision, commercial_operation, operating_context
 from apps.business.models import Brand
 from apps.business.test_phase_one_cutover import headers
@@ -166,14 +167,14 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
 
     def mapping_for(self, category, master, *, item=None):
         return TallyStockMasterConfiguration.objects.create(
-            company=self.brand, connection=self.first, item=item, category=category, description=master.name,
+            company=self.brand, connection=self.first, item=item, category=item.size_chart_key if item else size_chart_key(self.brand, category), description=master.name,
             verified_stock_master=master, verified_tally_identity=master.external_id, hsn=master.hsn,
             unit=master.unit, gst_rate=5, cess_rate=0, mapping_status="VERIFIED",
         )
 
     def order_line(self, name, category, rate, pieces, size_group="NONE"):
         return OrderItem.objects.create(
-            order=self.order, item=Item.objects.create(brand=self.brand, name=name, price=rate, category=category),
+            order=self.order, item=Item.objects.create(brand=self.brand, name=name, price=rate, item_type=size_chart(self.brand, category)),
             item_name=name, item_price=rate, size_group=size_group, stock_reserved=True,
             quantity=pieces // (3 if size_group == "M,L,XL" else 1), packed_quantity=pieces,
         )
@@ -678,7 +679,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             variants.append([])
             for line in (1, 2):
                 item = Item.objects.create(brand=self.brand, name=f"Lifecycle item {index}-{line}",
-                                           category="Shirts", price=25, type="gents")
+                                           item_type=size_chart(self.brand, 'Shirts'), price=25, type="gents")
                 variant = ItemVariant.objects.create(item=item)
                 ItemVariantSize.objects.create(item_variant=variant, size="M,L,XL", stock=2)
                 AgentItem.objects.create(agent=agent, variant=variant)
@@ -2396,7 +2397,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.order = Order.objects.get(pk=order_id)
         stock_weights = {}
         for index, (rate, pieces, initial) in enumerate(lots):
-            item = Item.objects.create(brand=self.brand, name=f"Phase 7C garment {index}", category="Shirts",
+            item = Item.objects.create(brand=self.brand, name=f"Phase 7C garment {index}", item_type=size_chart(self.brand, 'Shirts'),
                                        type="gents", price=rate)
             variant = ItemVariant.objects.create(item=item)
             sizes = {"S": 1, "M,L,XL": 3, "XXL": 1} if pieces % 5 == 0 and initial % 5 == 0 else {"M,L,XL": 3}

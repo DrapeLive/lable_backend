@@ -904,6 +904,16 @@ class TallyStockMasterSerializer(serializers.ModelSerializer):
         )
 
 
+def validate_stock_chart_key(key, company_id, field):
+    from apps.items.models import ItemType
+
+    prefix = "size-chart:"
+    if (not isinstance(key, str) or not key.startswith(prefix) or not key[len(prefix):].isascii()
+            or not key[len(prefix):].isdigit() or len(key[len(prefix):]) > 18
+            or not ItemType.objects.filter(pk=int(key[len(prefix):]), brand_id=company_id, is_active=True).exists()):
+        raise serializers.ValidationError({field: "Select an active size chart from this company."})
+
+
 class TallyStockMasterConfigurationSerializer(serializers.ModelSerializer):
     connection_name = serializers.CharField(source="connection.name", read_only=True)
     item_name = serializers.CharField(source="item.name", read_only=True, default=None)
@@ -934,6 +944,8 @@ class TallyStockMasterConfigurationSerializer(serializers.ModelSerializer):
         item = attrs.get("item", getattr(self.instance, "item", None))
         category = attrs.get("category", getattr(self.instance, "category", ""))
         active = attrs.get("is_active", getattr(self.instance, "is_active", True))
+        if category and active and company:
+            validate_stock_chart_key(category, company.pk, "category")
         if company and connection and not operational_connections(company.pk).filter(pk=connection.pk).exists():
             raise serializers.ValidationError({"connection": "Connection is outside the operational accounting workspace."})
         if company and item and item.brand_id != company.id:
@@ -1448,6 +1460,14 @@ class TallyMappingRuleSerializer(serializers.ModelSerializer):
         connection = self.context.get("connection")
         if connection is None:
             raise serializers.ValidationError("A scoped Tally connection is required.")
+        if attrs.get("is_active", getattr(self.instance, "is_active", True)):
+            chart_key = attrs.get("category_filter", getattr(self.instance, "category_filter", ""))
+            if chart_key:
+                validate_stock_chart_key(chart_key, connection.company_id, "category_filter")
+            condition = attrs.get("match_condition", getattr(self.instance, "match_condition", {}))
+            for field in ("category", "item_category"):
+                if field in condition:
+                    validate_stock_chart_key(condition[field], connection.company_id, "match_condition")
         for field in ("ledger", "inventory_group", "stock_master"):
             master = attrs.get(field)
             if master and (master.connection_id != connection.pk or master.company_id != connection.company_id):

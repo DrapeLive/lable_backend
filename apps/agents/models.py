@@ -9,22 +9,12 @@ class Agent(models.Model):
     is_active = models.BooleanField(default=True)
     deactivated_at = models.DateTimeField(null=True, blank=True)
 
-    def soft_delete(self):
-        self.is_active = False
-        self.deactivated_at = timezone.now()
-
-        self.user.is_active = False
-
+    def set_active(self, active):
+        self.is_active = active
+        self.deactivated_at = None if active else timezone.now()
+        self.user.is_active = active
         self.user.save(update_fields=["is_active"])
         self.save(update_fields=["is_active", "deactivated_at"])
-
-    def hard_delete(self, *args, **kwargs):
-        user = self.user
-        super().delete(*args, **kwargs)
-        try:
-            user.delete()
-        except Exception:
-            pass
 
     def __str__(self):
         return self.user.username

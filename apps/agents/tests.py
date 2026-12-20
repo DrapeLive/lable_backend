@@ -1,14 +1,18 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.agents.models import Agent, AgentItem
-from apps.business.models import Brand
+from apps.business.models import Brand, CompanySubscription, SubscriptionPlan
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
 from apps.orders.models import Order
@@ -61,6 +65,65 @@ class AgentDeleteInfoTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["orders_count"], 1)
+
+    def test_agent_access_can_be_restored_without_losing_records(self):
+        order = Order.objects.create(customer=self.customer, agent=self.agent, status="PENDING")
+        self.admin_user.set_pin("012345")
+        self.admin_user.save(update_fields=["pin"])
+        self.client.force_authenticate(self.admin_user)
+        path = f"/api/agents/{self.agent.pk}/activation/"
+        self.assertEqual(self.client.post(path, {"active": False, "pin": "654321"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(path, {"active": False, "pin": "012345"}, format="json").status_code, 204)
+        self.assertEqual(self.client.get("/api/agents/").data, [])
+        self.assertEqual([row["id"] for row in self.client.get("/api/agents/inactive/").data], [self.agent.pk])
+        self.agent_user.refresh_from_db()
+        self.assertFalse(self.agent_user.is_active)
+        self.assertTrue(Order.objects.filter(pk=order.pk, agent=self.agent, customer=self.customer).exists())
+
+        plan, _ = SubscriptionPlan.objects.update_or_create(code="free", defaults={"agents": 0})
+        CompanySubscription.objects.create(brand=self.brand, plan=plan, starts_at=timezone.now())
+        self.assertEqual(self.client.post(path, {"active": True, "pin": "012345"}, format="json").status_code, 409)
+        plan.agents = 1
+        plan.save(update_fields=["agents"])
+        self.assertEqual(self.client.post(path, {"active": True, "pin": "012345"}, format="json").status_code, 204)
+        self.assertEqual(self.client.get("/api/agents/inactive/").data, [])
+        self.agent_user.refresh_from_db()
+        self.assertTrue(self.agent_user.is_active)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class AgentActivationConcurrencyTests(TransactionTestCase):
+    def test_only_one_agent_can_take_the_last_slot(self):
+        brand = Brand.objects.create(name="Activation race")
+        plan, _ = SubscriptionPlan.objects.update_or_create(code="free", defaults={"agents": 1})
+        CompanySubscription.objects.create(brand=brand, plan=plan, starts_at=timezone.now())
+        admin = User.objects.create_user(username="race-admin", email="race-admin@example.com", role="ADMIN", brand=brand)
+        admin.set_pin("012345")
+        admin.save(update_fields=["pin"])
+        agents = [
+            Agent.objects.create(is_active=False, user=User.objects.create_user(
+                username=f"race-agent-{index}", email=f"race-agent-{index}@example.com",
+                role="AGENT", brand=brand, is_active=False,
+            ))
+            for index in range(2)
+        ]
+        barrier = Barrier(2)
+
+        def reactivate(agent):
+            try:
+                client = APIClient()
+                client.force_authenticate(admin)
+                barrier.wait(timeout=10)
+                return client.post(f"/api/agents/{agent.pk}/activation/", {
+                    "active": True, "pin": "012345",
+                }, format="json").status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(reactivate, agents))
+        self.assertCountEqual(results, [204, 409])
+        self.assertEqual(Agent.objects.filter(user__brand=brand, is_active=True, user__is_active=True).count(), 1)
 
 
 class AgentItemAssignNotifyResilienceTests(TestCase):

@@ -12,6 +12,7 @@ from django.db import close_old_connections, connection
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.tally.catalogue_test_fixtures import size_chart
 from apps.business.datasets import advance_workspace_revision, commercial_operation
 from apps.business.historical_ownership import canonical_digest
 from apps.business.models import Brand
@@ -127,12 +128,12 @@ class AdminHealthTests(ActivationFixture):
         }
 
     def fixture_mapping(self, *, hsn="", category="Synthetic menswear", verified=True):
-        item = Item.objects.create(brand=self.brand, name=category, category=category, price="31.00")
+        item = Item.objects.create(brand=self.brand, name=category, item_type=size_chart(self.brand, category), price="31.00")
         master = TallyStockMaster.objects.create(company=self.brand, connection=self.first, name=category,
             external_id=str(uuid4()), hsn=hsn, unit="pcs", last_seen_at=self.as_of, verified_at=self.as_of)
         master.guid = master.external_id
         master.save(update_fields=["guid"])
-        TallyStockMasterConfiguration.objects.create(company=self.brand, connection=self.first, category=category,
+        TallyStockMasterConfiguration.objects.create(company=self.brand, connection=self.first, category=item.size_chart_key,
             description=category, hsn="6105", unit="pcs", verified_stock_master=master,
             verified_tally_identity=master.external_id, mapping_status="VERIFIED" if verified else "UNVERIFIED")
         return item, master

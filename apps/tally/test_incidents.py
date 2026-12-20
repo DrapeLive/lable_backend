@@ -124,7 +124,7 @@ class IncidentTests(ActivationFixture):
               mock.patch("apps.notification.tasks.submit_fcm") as transport):
             transport.side_effect = lambda *args: self.assertFalse(connection.in_atomic_block)
             valid, _ = self.fixture_mapping(hsn="6105", category="Earlier")
-            Item.objects.bulk_create([Item(brand=self.brand, name=f"Sample {i}", category=valid.category, price=5)
+            Item.objects.bulk_create([Item(brand=self.brand, name=f"Sample {i}", item_type=valid.item_type, price=5)
                                       for i in range(31)])
             item, stock = self.fixture_mapping()
             sampled = self.admin_api().get("/api/tally/diagnostics/", {"feature": "accounting", "entity_type": "item",
@@ -379,7 +379,7 @@ class IncidentTests(ActivationFixture):
     def test_bounded_discovery_lifecycle_and_broker_recovery(self):
         self.route()
         valid, _ = self.fixture_mapping(hsn="6105", category="Valid")
-        Item.objects.bulk_create([Item(brand=self.brand, name=f"Earlier {i}", category=valid.category, price="5") for i in range(31)])
+        Item.objects.bulk_create([Item(brand=self.brand, name=f"Earlier {i}", item_type=valid.item_type, price="5") for i in range(31)])
         item, stock = self.fixture_mapping()
         before = self.preservation()
         sampled = self.admin_api().get("/api/tally/diagnostics/", {"feature": "accounting", "entity_type": "item"},
@@ -634,7 +634,7 @@ class IncidentTests(ActivationFixture):
         self.route(actor=second_admin, suffix="revoked")
         self.route(suffix="second-device")
         self.route(kind="WEB")
-        stock = TallyStockMaster.objects.get(name=item.category, connection=self.first)
+        stock = TallyStockMaster.objects.get(name=item.item_type.name, connection=self.first)
         self.revise_stock(stock, hsn="invalid")
         self.work("item", item.pk)
         get_user_model().objects.filter(pk=second_admin.pk).update(is_active=False)
@@ -870,7 +870,7 @@ class IncidentTests(ActivationFixture):
                     self.route(actor=actor)
             item, _ = self.fixture_mapping(category=f"Set {count}")
             peers = Item.objects.bulk_create([
-                Item(brand=self.brand, name=f"Item {index}", category=item.category, price="24.00")
+                Item(brand=self.brand, name=f"Item {index}", item_type=item.item_type, price="24.00")
                 for index in range(count - 1)
             ])
             sweep, _ = DiagnosticWork.objects.get_or_create(
@@ -906,7 +906,7 @@ class IncidentTests(ActivationFixture):
         self.assertEqual(len({row[0] for row in claimed}), 12)
         valid, _ = self.fixture_mapping(hsn="6105", category="Backlog")
         backlog = Item.objects.bulk_create([
-            Item(brand=self.brand, name=f"Backlog {index}", category=valid.category, price="24.00")
+            Item(brand=self.brand, name=f"Backlog {index}", item_type=valid.item_type, price="24.00")
             for index in range(WORK_PASS + 5)
         ])
         DiagnosticWork.objects.exclude(lane="item").update(available_at=timezone.now() + timedelta(minutes=5))

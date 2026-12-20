@@ -16,6 +16,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.tally.catalogue_test_fixtures import size_chart, size_chart_key
 from apps.agents.models import Agent, AgentItem
 from apps.business.datasets import advance_workspace_revision, commercial_operation, operating_context
 from apps.business.models import Brand, CommercialDataset
@@ -651,7 +652,7 @@ class CommercialWorkflowRehearsal:
         self.workflow_pack(remainder, full=True)
         rejected_mapping = self.assert_dispatch_blocked("category_mapping_missing")
         candidate = TallyStockMasterConfiguration.objects.create(
-            company=self.brand, connection=self.first, category="Trousers",
+            company=self.brand, connection=self.first, category=size_chart_key(self.brand, "Trousers"),
             description=trousers.name, hsn=trousers.hsn, unit=trousers.unit, gst_rate=5, cess_rate=0,
         )
         self.workflow_call("post", f"/api/tally/stock-master-configurations/{candidate.pk}/verify/",
@@ -729,7 +730,7 @@ class CommercialWorkflowRehearsal:
         variants = []
         lots = [("Shirts", "330", "M,L,XL", 2), ("Trousers", "470", "S,M,L,XL,XXL", 1)]
         for category, rate, size_group, _ in lots:
-            item = Item.objects.create(brand=self.brand, name=f"Integrated {category}", category=category,
+            item = Item.objects.create(brand=self.brand, name=f"Integrated {category}", item_type=size_chart(self.brand, category),
                                        type="gents", price=rate)
             variant = ItemVariant.objects.create(item=item)
             sizes = ["M,L,XL"] if size_group == "M,L,XL" else ["S", "M,L,XL", "XXL"]

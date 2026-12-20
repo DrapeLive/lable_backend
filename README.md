@@ -25,6 +25,28 @@ Deploy the compatible backend before releasing the matching Flutter builds.
 Point both builds at the intended API environment. Update both apps before
 migrating a company to the range protocol.
 
+## Product category cutover
+
+Size Charts now group products and supply stock ranges. A new product requires
+an active tenant chart. Existing products without a configured chart retain
+their original stock and order behavior and appear under **No size chart**.
+
+Before removing the category data in production, restore a recent backup to
+staging and apply `python manage.py migrate items 0014`. Run
+`python manage.py check_size_chart_cutover` to check Tally dependencies. Resolve
+reported rules and stock mappings by choosing a Size Chart in the Admin App.
+The check compares the products covered by both groups and reports any mapping
+that cannot be converted without changing what it matches.
+
+Verify the updated clients against staging and retire versions that call the
+category API. Pause writes, take a verified database backup, then run
+`python manage.py migrate` to remove the obsolete catalogue fields and table.
+Verify item grouping, stock totals, order reservations, and Tally mapping
+results before reopening writes. Restore the backup if a rollback requires
+the removed category data.
+
+## Legacy stock conversion
+
 1. Restore a recent production backup into staging.
 2. Run `python manage.py migrate_size_charts --company COMPANY_ID` to check
    the company's inventory and order reservations. Reconcile any reported
