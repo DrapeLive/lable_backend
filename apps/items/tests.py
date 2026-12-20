@@ -1379,6 +1379,17 @@ class ItemEditMatrixAPITests(TestCase):
         self.variant.refresh_from_db()
         self.assertEqual(self.variant.display_order, "7")
 
+    def test_patch_can_clear_description_without_replacing_variants(self):
+        self.item.description = "Original description"
+        self.item.save(update_fields=["description"])
+
+        response = self.client.patch(self._url(), {"description": ""}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.description, "")
+        self.assertEqual(self.item.variants.get().pk, self.variant.pk)
+
     def test_patch_price_preserves_omitted_variants_and_stock(self):
         resp = self.client.patch(self._url(), {"price": "399.50"}, format="json")
 
