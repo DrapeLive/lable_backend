@@ -18,9 +18,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
-from apps.accounts.authentication import HTTPJWTAuthentication
 
 from .models import Brand, CompanySubscription, PlatformAudit, SubscriptionPlan
+from .platform_authentication import PlatformAuthentication
 from .subscriptions import LIMITS, require_capacity, subscription_details
 
 
@@ -190,7 +190,7 @@ class PlatformViewSet(viewsets.GenericViewSet):
         return response
 
     permission_classes = [IsPlatformAdmin]
-    authentication_classes = [SessionAuthentication, HTTPJWTAuthentication]
+    authentication_classes = [SessionAuthentication, PlatformAuthentication]
 
 
 class PlanViewSet(PlatformViewSet, mixins.ListModelMixin, mixins.RetrieveModelMixin,

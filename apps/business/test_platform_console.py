@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.db import close_old_connections, connection
-from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -62,6 +62,66 @@ class PlatformSessionTests(TestCase):
         self.assertRedirects(result, "/invite/complete/")
         user.refresh_from_db()
         self.assertTrue(user.check_password("new-company-passphrase"))
+
+
+@override_settings(
+    PLATFORM_CONSOLE_ORIGINS={"https://lable-superadmin.vercel.app"},
+    CORS_ALLOWED_ORIGINS=[], CORS_ALLOW_ALL_ORIGINS=False,
+)
+class PlatformTokenTests(TestCase):
+    origin = "https://lable-superadmin.vercel.app"
+    path = "/api/platform/token/"
+
+    def test_vercel_can_sign_in_and_sign_out_without_cookies(self):
+        root = create_platform_user()
+        client = APIClient(enforce_csrf_checks=True)
+        preflight = client.options(
+            self.path, HTTP_ORIGIN=self.origin, HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,content-type",
+        )
+        self.assertEqual(preflight["Access-Control-Allow-Origin"], self.origin)
+        self.assertIn("authorization", preflight["Access-Control-Allow-Headers"])
+        result = client.post(self.path, {"identifier": root.email, "password": "platform-password"},
+                             format="json", HTTP_ORIGIN=self.origin)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertIn("no-store", result["Cache-Control"])
+        self.assertEqual(result["Access-Control-Allow-Origin"], self.origin)
+        self.assertFalse(client.cookies)
+
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {result.data['access']}")
+        self.assertEqual(client.get(self.path).data["user"]["id"], root.pk)
+        self.assertEqual(client.get("/api/platform/overview/", HTTP_ORIGIN=self.origin).status_code, 200)
+        company = Brand.objects.create(name="Local Company")
+        update = client.patch(f"/api/platform/companies/{company.pk}/", {"name": "Updated Company"},
+                              format="json", HTTP_ORIGIN=self.origin)
+        self.assertEqual(update.status_code, 200, update.data)
+        self.assertEqual(update["Access-Control-Allow-Origin"], self.origin)
+        company.refresh_from_db()
+        self.assertEqual(company.name, "Updated Company")
+        export = client.get("/api/platform/payments/export/", HTTP_ORIGIN=self.origin)
+        self.assertEqual(export.status_code, 200)
+        self.assertEqual(export["Access-Control-Allow-Origin"], self.origin)
+        profile = client.get(reverse("profile"), HTTP_ORIGIN=self.origin)
+        self.assertEqual(profile.status_code, 401)
+        self.assertNotIn("Access-Control-Allow-Origin", profile)
+        self.assertEqual(client.delete(self.path, HTTP_ORIGIN=self.origin).status_code, 204)
+        self.assertEqual(client.get(self.path).status_code, 401)
+
+    def test_other_origins_and_tenant_users_cannot_sign_in(self):
+        root = create_platform_user()
+        client = APIClient(enforce_csrf_checks=True)
+        other_origin = "https://other.example.com"
+        response = client.post(self.path, {"identifier": root.email, "password": "platform-password"},
+                               format="json", HTTP_ORIGIN=other_origin)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("Access-Control-Allow-Origin", response)
+        admin = User.objects.create_user(
+            username="tenant", email="tenant@example.com", role="ADMIN", password="tenant-password",
+        )
+        response = client.post(self.path, {"identifier": admin.email, "password": "tenant-password"},
+                               format="json", HTTP_ORIGIN=self.origin)
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("access", response.data)
 
 
 class CompanyAdminSetupTests(TestCase):

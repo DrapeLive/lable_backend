@@ -5,7 +5,7 @@ from rest_framework.routers import SimpleRouter
 
 from .platform import CompanyViewSet, PlanViewSet, SubAdminView, TenantSubscriptionView
 from .payments import PaymentViewSet, PlatformOverview
-from .platform_sessions import PlatformSessionView
+from .platform_sessions import PlatformSessionView, PlatformTokenView
 
 router = SimpleRouter()
 router.register("companies", CompanyViewSet)
@@ -18,6 +18,7 @@ def invitation_complete(request):
 
 urlpatterns = [
     path("api/platform/session/", PlatformSessionView.as_view(), name="platform-session"),
+    path("api/platform/token/", PlatformTokenView.as_view(), name="platform-token"),
     path("api/platform/overview/", PlatformOverview.as_view({"get": "list"}), name="platform-overview"),
     path("api/platform/payments/export/", PaymentViewSet.as_view({"get": "export"}), name="platform-payment-export"),
     path("api/platform/", include(router.urls)),

@@ -3,8 +3,12 @@
 
 Run the Django migrations before starting updated web and Celery processes.
 Deploy the standalone console in `../lable_superadmin` alongside this release.
-Sign in with a Django superuser account. Set `PLATFORM_CONSOLE_ORIGIN` to the
-console's public origin and point the console's `DJANGO_API_URL` at this backend.
+Sign in with a Django superuser account. The console calls the Django API
+directly. For local Django, use `ALLOWED_HOSTS=localhost,127.0.0.1` and start the
+API on port `8000`. The local backend allows `http://localhost:3000` and
+`https://lable-superadmin.vercel.app` to call its platform API. For a public
+backend deployment, set `PLATFORM_CONSOLE_ORIGIN` to the console's HTTPS origin
+and set the console's `NEXT_PUBLIC_DJANGO_API_URL` when building it.
 The retired Django `/super-admin/` URLs return 404. After creating a company,
 set up its main admin from the console using their email and password.
 Django's `/invite/` pages still accept previously issued links until they expire.

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
@@ -5,13 +6,16 @@ from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
 from rest_framework.authentication import SessionAuthentication
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.authentication import revoke_access
 from apps.accounts.models import User
 
 from .platform import is_platform_admin
+from .platform_authentication import PlatformAccessToken, PlatformAuthentication
 
 
 class Credentials(serializers.Serializer):
@@ -19,12 +23,22 @@ class Credentials(serializers.Serializer):
     password = serializers.CharField(trim_whitespace=False, max_length=1024, write_only=True)
 
 
-def session_result(request, user=None):
-    return {
-        "csrf_token": get_token(request._request),
-        "user": {"id": user.pk, "username": user.username, "display_name": user.display_name}
-        if user is not None else None,
-    }
+def platform_user(user):
+    if is_platform_admin(user):
+        return {"id": user.pk, "username": user.username, "display_name": user.display_name}
+    return None
+
+
+def authenticate_platform_user(request):
+    credentials = Credentials(data=request.data)
+    credentials.is_valid(raise_exception=True)
+    identifier = credentials.validated_data["identifier"]
+    username = identifier
+    if "@" in identifier:
+        matches = list(User.objects.filter(email__iexact=identifier).values_list("username", flat=True)[:2])
+        if len(matches) == 1:
+            username = matches[0]
+    return authenticate(request._request, username=username, password=credentials.validated_data["password"])
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -34,24 +48,41 @@ class PlatformSessionView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        user = request.user
-        return Response(session_result(request, user if is_platform_admin(user) else None))
+        return Response({"user": platform_user(request.user), "csrf_token": get_token(request._request)})
 
     def post(self, request):
-        credentials = Credentials(data=request.data)
-        credentials.is_valid(raise_exception=True)
-        identifier = credentials.validated_data["identifier"]
-        username = identifier
-        if "@" in identifier:
-            matches = list(User.objects.filter(email__iexact=identifier).values_list("username", flat=True)[:2])
-            if len(matches) == 1:
-                username = matches[0]
-        user = authenticate(request._request, username=username, password=credentials.validated_data["password"])
+        user = authenticate_platform_user(request)
         if user is None or not is_platform_admin(user):
             return Response({"detail": "Invalid platform sign-in credentials."}, status=401)
         login(request._request, user)
-        return Response(session_result(request, user))
+        return Response({"user": platform_user(user), "csrf_token": get_token(request._request)})
 
     def delete(self, request):
         logout(request._request)
+        return Response(status=204)
+
+
+@method_decorator(never_cache, name="dispatch")
+class PlatformTokenView(APIView):
+    authentication_classes = [PlatformAuthentication]
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+
+    def get(self, request):
+        return Response({"user": platform_user(request.user)})
+
+    def post(self, request):
+        origin = request.headers.get("Origin")
+        if origin and origin not in settings.PLATFORM_CONSOLE_ORIGINS:
+            return Response({"detail": "This Super Admin origin is not allowed."}, status=403)
+        user = authenticate_platform_user(request)
+        if user is None or not is_platform_admin(user):
+            return Response({"detail": "Invalid platform sign-in credentials."}, status=401)
+        token = PlatformAccessToken.for_user(user)
+        token["session"] = f"db:platform:{token['jti']}"
+        return Response({"user": platform_user(user), "access": str(token)})
+
+    def delete(self, request):
+        if isinstance(request.auth, PlatformAccessToken):
+            revoke_access(request.auth)
         return Response(status=204)

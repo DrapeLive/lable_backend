@@ -61,6 +61,9 @@ ALLOWED_HOSTS = [
 if DEBUG:
     ALLOWED_HOSTS.extend(["localhost", "127.0.0.1", "testserver"])
 
+loopback_hosts = {"localhost", "127.0.0.1", "[::1]", "testserver"}
+LOOPBACK_ONLY = bool(ALLOWED_HOSTS) and loopback_hosts.issuperset(ALLOWED_HOSTS)
+
 
 # Application definition
 
@@ -338,7 +341,10 @@ STORAGES = {
 }
 
 CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith("https://")]
-PLATFORM_CONSOLE_ORIGIN = config("PLATFORM_CONSOLE_ORIGIN", default="").rstrip("/")
+PLATFORM_CONSOLE_ORIGIN = config("PLATFORM_CONSOLE_ORIGIN", default="").strip().rstrip("/")
+PLATFORM_CONSOLE_ORIGINS = {PLATFORM_CONSOLE_ORIGIN} if PLATFORM_CONSOLE_ORIGIN else set()
+if DEBUG or LOOPBACK_ONLY:
+    PLATFORM_CONSOLE_ORIGINS.update({"http://localhost:3000", "https://lable-superadmin.vercel.app"})
 if PLATFORM_CONSOLE_ORIGIN:
     CSRF_TRUSTED_ORIGINS.append(PLATFORM_CONSOLE_ORIGIN)
 BROWSER_SESSION_ENABLED = config("BROWSER_SESSION_ENABLED", default=False, cast=bool)
@@ -381,8 +387,7 @@ CHANNEL_LAYERS = {
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 # Loopback-only fixtures may use HTTP. A proxy health-check host must not disable HTTPS for the deployment.
-loopback_hosts = {"localhost", "127.0.0.1", "[::1]", "testserver"}
-if not DEBUG and (not ALLOWED_HOSTS or not loopback_hosts.issuperset(ALLOWED_HOSTS)):
+if not DEBUG and not LOOPBACK_ONLY:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
