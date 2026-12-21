@@ -16,6 +16,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from .models import SessionMarker
+from .identity import credential_claims, credential_is_current, require_current_credential
 
 
 BROWSER_ACCESS_COOKIE = "__Host-sf-access"
@@ -85,6 +86,7 @@ def revoke_browser_cookie(request):
 
 def rotating_session(user, *, browser=False):
     refresh = RefreshToken.for_user(user)
+    refresh.payload.update(credential_claims(user))
     refresh["session"] = f"db:{refresh['jti']}"
     refresh["session_expires"] = refresh["exp"]
     refresh["session_authority"] = [user.brand_id, user.role, user.business]
@@ -122,7 +124,7 @@ def rotate_refresh(raw_token, *, testing_brand=None, browser=False):
         if testing_brand is not None and (user is None or user.is_superuser or user.brand_id != testing_brand):
             return None
         authority = [user.brand_id, user.role, user.business] if user else None
-        if authority is None or authority != token.get("session_authority"):
+        if authority is None or authority != token.get("session_authority") or not credential_is_current(user, token):
             revoke_access(token)
             return None
         _, unused = SessionMarker.objects.get_or_create(key=f"refresh-used:{token['jti']}", defaults={"expires_at": expires + 1})
@@ -139,6 +141,7 @@ class HTTPJWTAuthentication(JWTAuthentication):
         user = super().get_user(validated_token)
         if user.brand_id and not user.is_superuser and not user.brand.is_active:
             raise AuthenticationFailed("This company is suspended.")
+        require_current_credential(user, validated_token)
         return user
 
     def require_supported_size_protocol(self, request, user):

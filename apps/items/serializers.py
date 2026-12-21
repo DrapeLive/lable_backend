@@ -164,13 +164,18 @@ class CreateItemSerializer(serializers.Serializer):
         else:
             brand_id = request_user.brand_id
         category = data.get("category")
+        selected_category = None
         same_assignment = self.instance and self.instance.brand_id == brand_id and self.instance.category == category
         if category and not same_assignment:
-            if not brand_id or not ItemCategory.objects.filter(brand_id=brand_id, name=category).exists():
+            if brand_id:
+                selected_category = ItemCategory.objects.filter(brand_id=brand_id, name=category).first()
+            if selected_category is None:
                 raise serializers.ValidationError({"category": "Select a category from this company."})
         if self.instance and data.keys() == {"category"}:
             return data
         configured_id = data.get("item_type_id") or getattr(self.instance, "item_type_id", None)
+        if self.instance is None and configured_id is None and selected_category:
+            configured_id = selected_category.size_chart_id
         item_type = data.get("type") or getattr(self.instance, "type", None)
         variants = data.get("variants") or ()
         if configured_id:
@@ -420,9 +425,23 @@ UpdateItemSerializer = CreateItemSerializer
 
 
 class ItemCategorySerializer(serializers.ModelSerializer):
+    size_chart_id = serializers.PrimaryKeyRelatedField(
+        source="size_chart", queryset=ItemType.objects.none(), required=False, allow_null=True,
+        error_messages={"does_not_exist": "Select an active size chart from this company."},
+    )
+    size_chart_name = serializers.CharField(source="size_chart.name", read_only=True, allow_null=True)
+
     class Meta:
         model = ItemCategory
-        fields = ["id", "name"]
+        fields = ["id", "name", "size_chart_id", "size_chart_name"]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        brand_id = getattr(getattr(request, "user", None), "brand_id", None)
+        if brand_id:
+            fields["size_chart_id"].queryset = ItemType.objects.filter(brand_id=brand_id, is_active=True)
+        return fields
 
 
 class CustomerRequirementSerializer(serializers.Serializer):

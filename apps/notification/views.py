@@ -1,9 +1,15 @@
-from rest_framework import status
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import IsAdmin
+from apps.business.models import Brand
+
 from .models import DeviceToken, PushSubscription
+from .order_notifications import eligible_order_admins
 
 
 class SaveSubscriptionView(APIView):
@@ -36,39 +42,37 @@ class SaveSubscriptionView(APIView):
         )
 
 
+class DeviceTokenInput(serializers.Serializer):
+    token = serializers.CharField(max_length=4096)
+
+
+class RegisterDeviceTokenInput(DeviceTokenInput):
+    platform = serializers.CharField(max_length=16, default="android", allow_blank=True, allow_null=True)
+    previous_token = serializers.CharField(max_length=4096, required=False, allow_blank=True, allow_null=True)
+
+    def validate_platform(self, value):
+        platform = (value or "android").lower()
+        if platform not in dict(DeviceToken.PLATFORM_CHOICES):
+            raise serializers.ValidationError("Choose android or ios.")
+        return platform
+
+
 class RegisterDeviceTokenView(APIView):
     """Register (or re-assign) a Firebase device token for push delivery."""
 
     permission_classes = [IsAuthenticated]
-    VALID_PLATFORMS = {"android", "ios"}
-
+    @transaction.atomic
     def post(self, request):
-        token = (request.data.get("token") or "").strip()
-        platform = (request.data.get("platform") or "android").strip().lower()
-
-        if not token:
-            return Response(
-                {"error": "Missing required field: token"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if platform not in self.VALID_PLATFORMS:
-            return Response(
-                {"error": f"platform must be one of: {', '.join(sorted(self.VALID_PLATFORMS))}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            DeviceToken.objects.update_or_create(
-                token=token,
-                defaults={"user": request.user, "platform": platform},
-            )
-        except Exception:
-            return Response(
-                {"error": "Invalid token"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+        serializer = RegisterDeviceTokenInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        token = values["token"]
+        DeviceToken.objects.update_or_create(
+            token=token,
+            defaults={"user": request.user, "platform": values["platform"]},
+        )
+        if (previous := values.get("previous_token")) and previous != token:
+            DeviceToken.objects.filter(token=previous, user=request.user).delete()
         return Response({"registered": True}, status=status.HTTP_200_OK)
 
 
@@ -76,12 +80,42 @@ class UnregisterDeviceTokenView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        token = (request.data.get("token") or "").strip()
-        if not token:
-            return Response(
-                {"error": "Missing required field: token"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        DeviceToken.objects.filter(token=token, user=request.user).delete()
+        serializer = DeviceTokenInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        DeviceToken.objects.filter(token=serializer.validated_data["token"], user=request.user).delete()
         return Response({"unregistered": True}, status=status.HTTP_200_OK)
+
+
+class OrderNotificationSettingsInput(serializers.Serializer):
+    admin_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, allow_null=True)
+
+
+class OrderNotificationSettingsView(APIView):
+    permission_classes = [IsAdmin]
+
+    @staticmethod
+    def _settings(company):
+        admins = list(eligible_order_admins(company.pk).order_by("display_name", "username", "pk").values(
+            "id", "display_name", "username", "email",
+        ))
+        selected = company.order_notification_admin_id
+        return {
+            "admin_id": selected if any(admin["id"] == selected for admin in admins) else None,
+            "admins": admins,
+        }
+
+    def get(self, request):
+        company = get_object_or_404(Brand, pk=request.user.brand_id, is_active=True)
+        return Response(self._settings(company))
+
+    @transaction.atomic
+    def put(self, request):
+        company = get_object_or_404(Brand.objects.select_for_update(), pk=request.user.brand_id, is_active=True)
+        serializer = OrderNotificationSettingsInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        admin_id = serializer.validated_data["admin_id"]
+        if admin_id is not None and not eligible_order_admins(company.pk).filter(pk=admin_id).exists():
+            raise serializers.ValidationError({"admin_id": "Choose an active company admin with access to all orders."})
+        company.order_notification_admin_id = admin_id
+        company.save(update_fields=["order_notification_admin"])
+        return Response(self._settings(company))

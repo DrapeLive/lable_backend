@@ -1,0 +1,17 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Account recovery{% endblock %} | StockFlow</title>
+  <link href="{% static 'accounts/recovery.css' %}" rel="stylesheet">
+  {% block scripts %}{% endblock %}
+</head>
+<body>
+  <main>
+    <div class="brand"><span aria-hidden="true">SF</span> StockFlow</div>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

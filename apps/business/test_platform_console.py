@@ -150,6 +150,8 @@ class CompanyAdminSetupTests(TestCase):
         self.assertEqual(response.data, result)
         self.assertEqual(self.client.get(self.url).data, [result])
         self.assertEqual(user.brand_id, self.company.pk)
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.order_notification_admin_id, user.pk)
         self.assertFalse(user.is_superuser)
         self.assertFalse(user.is_staff)
         self.assertEqual(user.role, "ADMIN")

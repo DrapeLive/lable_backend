@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 
 OPERATOR_ROLES = ("ADMIN", "SUB_ADMIN")
+SCOPED_BUSINESSES = ("gents", "kids")
 
 
 class IsAgent(BasePermission):
@@ -55,7 +56,7 @@ def admin_business(user):
     """
     if getattr(user, "role", None) not in OPERATOR_ROLES:
         return None
-    return user.business if user.business in ("gents", "kids") else None
+    return user.business if user.business in SCOPED_BUSINESSES else None
 
 
 def check_admin_pin(request, *, required=False):

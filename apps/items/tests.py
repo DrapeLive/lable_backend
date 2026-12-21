@@ -20,7 +20,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.agents.models import Agent
 from apps.business.models import Brand
 from apps.customers.models import Customer
-from apps.items.models import Item, ItemType, ItemVariant, ItemVariantSize, SizeRange
+from apps.items.models import Item, ItemCategory, ItemType, ItemVariant, ItemVariantSize, SizeRange
 from apps.items.services import (
     delete_item_keep_history,
     purge_archived_items,
@@ -1656,6 +1656,79 @@ class ItemCreateMultipartAPITests(TestCase):
         self.assertEqual(resp.data["size_chart_name"], "Kids")
         self.assertEqual(item.item_type_id, self.chart.pk)
         self.assertEqual(item.fabric, "Cotton")
+
+    def test_category_default_chart_supports_create_change_and_clear(self):
+        categories = "/api/items/categories/"
+        created = self.client.post(categories, {
+            "name": "School uniforms", "size_chart_id": self.chart.pk,
+        }, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        self.assertEqual(created.data["size_chart_name"], "Kids")
+        path = f"{categories}{created.data['id']}/"
+        renamed = self.client.patch(path, {"name": "Uniforms"}, format="json")
+        self.assertEqual(renamed.status_code, status.HTTP_200_OK, renamed.data)
+        self.assertEqual(renamed.data["size_chart_id"], self.chart.pk)
+
+        next_chart = ItemType.objects.create(brand=self.brand, name="Toddler", code="toddler")
+        updated = self.client.patch(path, {"size_chart_id": next_chart.pk}, format="json")
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        self.assertEqual(updated.data["size_chart_id"], next_chart.pk)
+        cleared = self.client.patch(path, {"size_chart_id": None}, format="json")
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK, cleared.data)
+        self.assertIsNone(cleared.data["size_chart_id"])
+        self.assertIsNone(cleared.data["size_chart_name"])
+
+    def test_category_rejects_foreign_and_inactive_size_charts(self):
+        other = Brand.objects.create(name="Other Brand", email="other@example.test", phone="8888888888")
+        foreign = ItemType.objects.create(brand=other, code="kids", name="Other Kids")
+        inactive = ItemType.objects.create(brand=self.brand, code="old", name="Old", is_active=False)
+        for chart in (foreign, inactive):
+            with self.subTest(chart=chart.pk):
+                response = self.client.post("/api/items/categories/", {
+                    "name": "Uniforms", "size_chart_id": chart.pk,
+                }, format="json")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("size_chart_id", response.data)
+        self.assertFalse(ItemCategory.objects.filter(brand=self.brand).exists())
+
+    def test_multipart_create_uses_category_default_chart_and_item_size_ranges(self):
+        category = ItemCategory.objects.create(brand=self.brand, name="School uniforms", size_chart=self.chart)
+        data = {
+            "name": "School shirt",
+            "category": category.name,
+            "price": "299.00",
+            "variants[0]sizes[0]size_range_id": str(self.ranges[0].pk),
+            "variants[0]sizes[0]quantity": "3",
+        }
+        created = self.client.post("/api/items/", data, format="multipart")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        item = Item.objects.get(pk=created.data["id"])
+        self.assertEqual(item.item_type_id, self.chart.pk)
+        self.assertEqual(item.variants.get().sizes.get().stock, 3)
+
+        replacement_chart = ItemType.objects.create(brand=self.brand, code="custom", name="Custom")
+        replacement = ItemCategory.objects.create(brand=self.brand, name="Casual", size_chart=replacement_chart)
+        updated = self.client.patch(f"/api/items/{item.pk}/", {"category": replacement.name}, format="json")
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        item.refresh_from_db()
+        self.assertEqual(item.category, replacement.name)
+        self.assertEqual(item.item_type_id, self.chart.pk)
+        self.assertEqual(item.variants.get().sizes.get().stock, 3)
+
+    def test_explicit_chart_can_override_category_default(self):
+        default_chart = ItemType.objects.create(brand=self.brand, code="custom", name="Custom")
+        category = ItemCategory.objects.create(brand=self.brand, name="Casual", size_chart=default_chart)
+        data = {
+            "name": "Casual shirt",
+            "category": category.name,
+            "price": "299.00",
+            "item_type_id": str(self.chart.pk),
+            "variants[0]sizes[0]size_range_id": str(self.ranges[0].pk),
+            "variants[0]sizes[0]quantity": "3",
+        }
+        created = self.client.post("/api/items/", data, format="multipart")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        self.assertEqual(created.data["item_type_id"], self.chart.pk)
 
     def test_new_variants_server_qr_can_be_scanned_and_added_by_assigned_agent(self):
         payload = {

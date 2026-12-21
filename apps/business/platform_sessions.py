@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.authentication import revoke_access
+from apps.accounts.identity import credential_claims
 from apps.accounts.models import User
 
 from .platform import is_platform_admin
@@ -33,12 +34,9 @@ def authenticate_platform_user(request):
     credentials = Credentials(data=request.data)
     credentials.is_valid(raise_exception=True)
     identifier = credentials.validated_data["identifier"]
-    username = identifier
-    if "@" in identifier:
-        matches = list(User.objects.filter(email__iexact=identifier).values_list("username", flat=True)[:2])
-        if len(matches) == 1:
-            username = matches[0]
-    return authenticate(request._request, username=username, password=credentials.validated_data["password"])
+    has_email = "@" in identifier and User.objects.filter(email__iexact=identifier).exists()
+    identifier_field = {"email" if has_email else "username": identifier}
+    return authenticate(request._request, password=credentials.validated_data["password"], **identifier_field)
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -79,6 +77,7 @@ class PlatformTokenView(APIView):
         if user is None or not is_platform_admin(user):
             return Response({"detail": "Invalid platform sign-in credentials."}, status=401)
         token = PlatformAccessToken.for_user(user)
+        token.payload.update(credential_claims(user))
         token["session"] = f"db:platform:{token['jti']}"
         return Response({"user": platform_user(user), "access": str(token)})
 

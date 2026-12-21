@@ -43,6 +43,7 @@ from apps.items.services import adjust_variant_stock
 from apps.business.subscriptions import feature_enabled, record_order_placement
 from apps.notification.whatsapp import enqueue_status
 from apps.notification.utils import notify_user_safely
+from apps.notification.order_notifications import AGENT_ORDER_PLACED, AGENT_ORDER_TITLE, designated_order_admin_id
 from apps.sync.events import defer_publication_changes, record_change
 from apps.tally.dispatch_readiness import (
     dispatch_accounting_readiness, dispatch_freshness_policy, dispatch_sales_ledger_options,
@@ -476,7 +477,7 @@ def _revert_edit(order):
         order.save()
 
 
-def place_draft_order(order, data):
+def place_draft_order(order, data, *, placed_by):
     """Place a DRAFT order and transition to PENDING.
 
     New draft lines already hold stock. Legacy/unreserved lines are checked
@@ -644,29 +645,7 @@ def place_draft_order(order, data):
         order.save()
         enqueue_status(order, notice["brand_id"], "PLACED")
 
-        total_price = 0
-        for oi in order.items.select_related("item"):
-            if oi.item is None or oi.item.is_deleted:
-                continue
-            piece_count = line_piece_count(oi)
-            total_price += (
-                float(oi.item_price or 0) * oi.quantity * piece_count
-            )
-        customer_name = order.customer.name if order.customer else ""
-        order_detail = f"{customer_name} · ₹{total_price:,.2f}"
-
-        for id in admin_ids:
-            transaction.on_commit(
-                partial(
-                    notify_user_safely,
-                    id,
-                    "New Order",
-                    order_detail,
-                    data={"order_id": str(order.id)},
-                    commercial_notice=notice,
-                ),
-                robust=True,
-            )
+        _schedule_placed_order_notification(order, placed_by, notice, admin_ids)
 
     return Response(
         {
@@ -674,6 +653,38 @@ def place_draft_order(order, data):
             "order_id": order.id,
         }
     )
+
+
+def _schedule_placed_order_notification(order, placed_by, notice, admin_ids):
+    if placed_by.role == "AGENT":
+        if not order.agent_id or order.agent.user_id != placed_by.pk:
+            return
+        recipient_id = designated_order_admin_id(notice["brand_id"])
+        if recipient_id is None:
+            return
+        agent_name = placed_by.display_name.strip() or placed_by.username
+        recipients = (recipient_id,)
+        title = AGENT_ORDER_TITLE
+        body = f"Agent {agent_name} has taken a new order. Order ID: {order.pk}"
+        data = {
+            "type": "order_status", "event": AGENT_ORDER_PLACED, "order_id": str(order.pk),
+            "recipient_user_id": str(recipient_id), "brand_id": str(notice["brand_id"]),
+        }
+    else:
+        total_price = sum(
+            float(line.item_price or 0) * line.quantity * line_piece_count(line)
+            for line in order.items.select_related("item") if line.item and not line.item.is_deleted
+        )
+        recipients = admin_ids
+        title = "New Order"
+        body = f"{order.customer.name if order.customer else ''} · ₹{total_price:,.2f}"
+        data = {"order_id": str(order.pk)}
+
+    for recipient_id in recipients:
+        transaction.on_commit(
+            partial(notify_user_safely, recipient_id, title, body, data=data, commercial_notice=notice),
+            robust=True,
+        )
 
 
 class PlaceOrderView(OrderCommercialWriteMixin, APIView):
@@ -714,7 +725,7 @@ class PlaceOrderView(OrderCommercialWriteMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return place_draft_order(order, request.data)
+        return place_draft_order(order, request.data, placed_by=request.user)
 
 
 def _is_agent_created_draft(order):
@@ -808,7 +819,7 @@ class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            response = place_draft_order(locked, request.data)
+            response = place_draft_order(locked, request.data, placed_by=request.user)
 
             if response.status_code == status.HTTP_200_OK:
                 agent_user_id = locked.agent.user_id if locked.agent else None
@@ -1283,7 +1294,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             _deduct_stock_for_item(order_item)
             order_item.save()
 
-        result = place_draft_order(order, draft)
+        result = place_draft_order(order, draft, placed_by=user)
         if result.status_code < 400:
             receipt.order_id = order.pk
             receipt.save(update_fields=["order_id"])

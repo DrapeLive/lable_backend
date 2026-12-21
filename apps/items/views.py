@@ -752,7 +752,9 @@ class ItemCategoryViewSet(ModelViewSet):
 
     def get_queryset(self):
         company_id = self.request.user.brand_id
-        return ItemCategory.objects.filter(brand_id=company_id) if company_id else ItemCategory.objects.none()
+        if not company_id:
+            return ItemCategory.objects.none()
+        return ItemCategory.objects.filter(brand_id=company_id).select_related("size_chart")
 
     def get_permissions(self):
         if self.request.method in ("POST", "PUT", "PATCH", "DELETE"):

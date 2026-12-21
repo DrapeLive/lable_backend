@@ -63,6 +63,24 @@ class LocalOrderSubmissionTests(TestCase):
         self.assertEqual(self.submit().status_code, 409)
         self.assertEqual(LocalOrderSubmission.objects.get().order_id, order_id)
 
+    def test_local_submission_and_retry_queue_only_one_new_order_notification(self):
+        company = self.agent_user.brand
+        admin = User.objects.create_user(
+            username="offline-admin", email="offline-admin@example.com", role="ADMIN", brand=company,
+        )
+        company.order_notification_admin = admin
+        company.save(update_fields=["order_notification_admin"])
+        with mock.patch("apps.notification.utils.send_push_to_user"), mock.patch(
+            "apps.notification.utils.send_fcm_to_user",
+        ) as fcm:
+            with self.captureOnCommitCallbacks(execute=True):
+                placed = self.submit()
+                replay = self.submit()
+        self.assertEqual(placed.status_code, 200)
+        self.assertEqual(replay.data["order_id"], placed.data["order_id"])
+        fcm.apply_async.assert_called_once()
+        self.assertEqual(fcm.apply_async.call_args.kwargs["args"][:2], (admin.pk, "New Order Received"))
+
     def test_price_stock_and_permission_failures_leave_no_order(self):
         line = self.body["items"][0]
         line["expected_price"] = "124.00"
@@ -1915,7 +1933,14 @@ class StockDepletionNotifyTests(DraftTestBase):
         ]
         self.assertNotIn("Item Out of Stock", titles)
 
-    def test_new_order_notify_includes_customer_amount_and_order_id(self):
+    def test_agent_order_notifies_only_the_designated_company_admin(self):
+        recipient = User.objects.create_user(
+            username="order-recipient", email="recipient@example.test", role="ADMIN", brand=self.brand,
+        )
+        self.brand.order_notification_admin = recipient
+        self.brand.save(update_fields=["order_notification_admin"])
+        self.agent_user.display_name = "Field Agent"
+        self.agent_user.save(update_fields=["display_name"])
         draft = self.make_draft(created_by=self.agent_user)
         ItemVariantSize.objects.create(
             item_variant=self.variant, size="M,L,XL", stock=10
@@ -1933,30 +1958,33 @@ class StockDepletionNotifyTests(DraftTestBase):
         draft.refresh_from_db()
         self.assertEqual(draft.status, "PENDING")
 
-        new_order_web = [
-            call
-            for call in web.apply_async.call_args_list
-            if call.kwargs["args"][1] == "New Order"
-        ]
-        self.assertTrue(new_order_web)
-        body = new_order_web[0].kwargs["args"][2]
-        self.assertIn("ABC Fashions", body)
-        self.assertIn("₹", body)
-        self.assertEqual(
-            new_order_web[0].kwargs["kwargs"]["data"]["order_id"],
-            str(draft.id),
-        )
+        for delivery in (web, fcm):
+            delivery.apply_async.assert_called_once()
+            arguments = delivery.apply_async.call_args.kwargs
+            self.assertEqual(arguments["args"], (
+                recipient.pk, "New Order Received",
+                f"Agent Field Agent has taken a new order. Order ID: {draft.pk}",
+            ))
+            self.assertEqual(arguments["kwargs"]["data"], {
+                "type": "order_status", "event": "agent_order_placed", "order_id": str(draft.pk),
+                "recipient_user_id": str(recipient.pk), "brand_id": str(self.brand.pk),
+            })
 
-        new_order_fcm = [
-            call
-            for call in fcm.apply_async.call_args_list
-            if call.kwargs["args"][1] == "New Order"
-        ]
-        self.assertTrue(new_order_fcm)
-        self.assertEqual(
-            new_order_fcm[0].kwargs["kwargs"]["data"]["order_id"],
-            str(draft.id),
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"/api/orders/{draft.pk}/place-order/", {}, format="json")
+        fcm.apply_async.assert_called_once()
+
+    def test_unassigned_company_agent_order_does_not_broadcast(self):
+        draft = self.make_draft(created_by=self.agent_user)
+        ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=10)
+        self.make_order_item(draft, quantity=2)
+        web, fcm = self._capture_queued()
+        self.client.credentials(**get_auth_header(self.agent_user))
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f"/api/orders/{draft.pk}/place-order/", {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        web.apply_async.assert_not_called()
+        fcm.apply_async.assert_not_called()
 
     def test_pre_exhausted_other_size_row_does_not_alert(self):
         draft = self.make_draft(created_by=self.agent_user)
@@ -2215,11 +2243,11 @@ class PlaceDraftOrderIdempotencyTests(DraftTestBase):
             item_variant=self.variant, size="M,L,XL", stock=10
         )
 
-        first = place_draft_order(draft, {})
+        first = place_draft_order(draft, {}, placed_by=self.agent_user)
         # Simulate a second request holding the stale DRAFT instance it read
         # before the first request committed.
         draft.status = "DRAFT"
-        second = place_draft_order(draft, {})
+        second = place_draft_order(draft, {}, placed_by=self.agent_user)
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_409_CONFLICT)

@@ -7,7 +7,12 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.agents.models import Agent
+from apps.business.models import Brand
+from apps.customers.models import Customer
+from apps.orders.models import Order
 from apps.notification.models import DeviceToken
+from apps.notification.order_notifications import AGENT_ORDER_PLACED, AGENT_ORDER_TITLE
 from apps.notification.utils import admin_user_ids, notify_user_safely
 
 User = get_user_model()
@@ -84,6 +89,103 @@ class DeviceTokenEndpointTests(TestCase):
         self.client.credentials(**get_auth_header(self.user))
         self.client.post(UNREGISTER_URL, {"token": "tok-1"}, format="json")
         self.assertTrue(DeviceToken.objects.filter(token="tok-1", user=self.other).exists())
+
+    def test_rotating_tokens_only_replaces_the_users_previous_device_token(self):
+        DeviceToken.objects.create(user=self.user, token="old")
+        DeviceToken.objects.create(user=self.user, token="second-device")
+        DeviceToken.objects.create(user=self.other, token="other")
+        self.client.credentials(**get_auth_header(self.user))
+        response = self.client.post(REGISTER_URL, {"token": "new", "previous_token": "old"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(DeviceToken.objects.filter(user=self.user).values_list("token", flat=True), ["new", "second-device"])
+        self.client.post(REGISTER_URL, {"token": "new", "previous_token": "other"}, format="json")
+        self.assertTrue(DeviceToken.objects.filter(user=self.other, token="other").exists())
+
+
+class OrderNotificationSettingsTests(TestCase):
+    url = "/api/notification/order-notifications/"
+
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Company")
+        other_brand = Brand.objects.create(name="Other company")
+        self.requester = User.objects.create_user("requester", email="requester@example.test", brand=self.brand, role="ADMIN")
+        self.admin = User.objects.create_user("eligible", email="eligible@example.test", brand=self.brand, role="ADMIN")
+        self.active_agent = User.objects.create_user("agent", email="agent@example.test", brand=self.brand, role="AGENT")
+        self.scoped = User.objects.create_user("scoped", email="scoped@example.test", brand=self.brand, role="ADMIN", business="kids")
+        self.inactive = User.objects.create_user("inactive", email="inactive@example.test", brand=self.brand, role="ADMIN", is_active=False)
+        self.foreign = User.objects.create_user("outside", email="outside@example.test", brand=other_brand, role="ADMIN")
+        self.client = APIClient()
+        self.client.force_authenticate(self.requester)
+
+    def test_company_admin_can_select_or_clear_one_recipient(self):
+        available = self.client.get(self.url)
+        self.assertEqual(available.status_code, 200)
+        self.assertCountEqual([row["id"] for row in available.data["admins"]], [self.requester.pk, self.admin.pk])
+        chosen = self.client.put(self.url, {"admin_id": self.admin.pk}, format="json")
+        self.assertEqual(chosen.status_code, 200)
+        self.assertEqual(chosen.data["admin_id"], self.admin.pk)
+        self.brand.refresh_from_db()
+        self.assertEqual(self.brand.order_notification_admin_id, self.admin.pk)
+        cleared = self.client.put(self.url, {"admin_id": None}, format="json")
+        self.assertEqual(cleared.status_code, 200)
+        self.assertIsNone(cleared.data["admin_id"])
+
+    def test_rejects_ineligible_candidates_and_agent_changes(self):
+        for user in (self.active_agent, self.scoped, self.inactive, self.foreign):
+            with self.subTest(role=user.role, user_id=user.pk):
+                self.assertEqual(self.client.put(self.url, {"admin_id": user.pk}, format="json").status_code, 400)
+        self.client.force_authenticate(self.active_agent)
+        self.assertEqual(self.client.put(self.url, {"admin_id": self.admin.pk}, format="json").status_code, 403)
+
+
+class QueuedOrderNotificationTests(TestCase):
+    def setUp(self):
+        self.company = Brand.objects.create(name="Company")
+        self.recipient = User.objects.create_user("selected", email="selected@example.test", brand=self.company, role="ADMIN")
+        self.other = User.objects.create_user("other", email="other@example.test", brand=self.company, role="ADMIN")
+        agent_user = User.objects.create_user("agent", email="agent@example.test", brand=self.company, role="AGENT")
+        agent = Agent.objects.create(user=agent_user)
+        customer = Customer.objects.create(name="Customer", company=self.company, agent=agent)
+        self.order = Order.objects.create(customer=customer, agent=agent, created_by=agent_user, status="PENDING")
+        self.company.order_notification_admin = self.recipient
+        self.company.save(update_fields=["order_notification_admin"])
+        self.data = {
+            "event": AGENT_ORDER_PLACED, "order_id": str(self.order.pk),
+            "brand_id": str(self.company.pk), "recipient_user_id": str(self.recipient.pk),
+        }
+        self.notice = {
+            "brand_id": self.company.pk, "dataset_id": None, "workspace_revision": None,
+            "order_id": self.order.pk,
+        }
+
+    def eligible(self):
+        from apps.notification.tasks import _eligible_recipient
+
+        return _eligible_recipient(self.recipient.pk, self.notice, AGENT_ORDER_TITLE, self.data)
+
+    def test_discards_queued_order_after_recipient_changes(self):
+        self.assertTrue(self.eligible())
+        self.company.order_notification_admin = self.other
+        self.company.save(update_fields=["order_notification_admin"])
+        self.assertFalse(self.eligible())
+
+    def test_discards_queued_order_after_recipient_loses_access(self):
+        self.assertTrue(self.eligible())
+        self.recipient.business = "kids"
+        self.recipient.save(update_fields=["business"])
+        self.assertFalse(self.eligible())
+
+    def test_fcm_sends_to_designated_admin_devices_only(self):
+        from apps.notification.tasks import send_fcm_to_user
+
+        DeviceToken.objects.create(user=self.recipient, token="phone")
+        DeviceToken.objects.create(user=self.recipient, token="tablet")
+        DeviceToken.objects.create(user=self.other, token="other")
+        with mock.patch("apps.notification.tasks._get_fcm_app", return_value=object()), mock.patch(
+            "apps.notification.tasks.submit_fcm",
+        ) as send:
+            send_fcm_to_user.run(self.recipient.pk, AGENT_ORDER_TITLE, "Message", data=self.data, commercial_notice=self.notice)
+        self.assertCountEqual([call.args[1] for call in send.call_args_list], ["phone", "tablet"])
 
 
 class NotifyDispatchTests(TestCase):

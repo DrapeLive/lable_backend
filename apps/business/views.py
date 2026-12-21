@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from apps.accounts.permissions import IsSuperuser, check_admin_pin
 from apps.items.models import Item
 from apps.accounts.models import User
+from apps.accounts.recovery import schedule_brand_identity_sync
 from .models import Brand
 from apps.customers.models import Customer
 from .serializers import BrandSerializer
@@ -84,10 +85,12 @@ class BrandViewSet(ModelViewSet):
             ):
                 return Response({"error": "Commercial ownership requires review before a Brand transfer."}, status=409)
             Item.objects.filter(brand=brand).update(brand=target_brand)
+            schedule_brand_identity_sync(brand.pk)
             User.objects.filter(brand=brand).update(brand=target_brand)
             return super().destroy(request, *args, **kwargs)
 
         brand.is_active = False
         brand.deactivated_at = timezone.now()
         brand.save(update_fields=["is_active", "deactivated_at"])
+        schedule_brand_identity_sync(brand.pk)
         return Response(status=status.HTTP_204_NO_CONTENT)

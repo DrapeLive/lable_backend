@@ -4,6 +4,7 @@ from celery import shared_task
 from django.conf import settings
 from pywebpush import WebPushException, webpush
 from .models import DeviceToken, PushSubscription
+from .order_notifications import AGENT_ORDER_PLACED, AGENT_ORDER_TITLE, designated_order_admin_id
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +35,10 @@ def submit_fcm(app, token, title, body, data):
 
 
 def _eligible_recipient(user_id, commercial_notice, title="", data=None):
+    data = data or {}
     if commercial_notice is None:
-        return not ((data or {}).get("order_id") or title in (
-            "New Customer", "New Order", "Order Placed", "Draft Discarded", "Order Dispatched",
+        return not (data.get("order_id") or title in (
+            "New Customer", "New Order", AGENT_ORDER_TITLE, "Order Placed", "Draft Discarded", "Order Dispatched",
             "Order Partially Dispatched", "Items Out of Stock", "Stock Alert",
         ))
     from django.contrib.auth import get_user_model
@@ -51,6 +53,18 @@ def _eligible_recipient(user_id, commercial_notice, title="", data=None):
         return False
     if context.provenance != commercial_notice.get("workspace_revision"):
         return False
+    if data.get("event") == AGENT_ORDER_PLACED or title == AGENT_ORDER_TITLE:
+        from apps.orders.views import readable_orders, tenant_orders
+
+        return (
+            designated_order_admin_id(user.brand_id) == user.pk
+            and data.get("recipient_user_id") == str(user.pk)
+            and data.get("brand_id") == str(user.brand_id)
+            and data.get("order_id") == str(commercial_notice.get("order_id"))
+            and readable_orders(user, tenant_orders(user)).exclude(status="DRAFT").filter(
+                pk=commercial_notice.get("order_id"),
+            ).exists()
+        )
     if user.role == "ADMIN":
         return True
     if user.role != "AGENT" or not getattr(user, "agent", None) or not user.agent.is_active:
@@ -123,8 +137,8 @@ def _get_fcm_app():
             name="push-notifications",
         )
         logger.info("[FCMTask] Firebase Admin initialised")
-    except Exception:
-        logger.exception("[FCMTask] Failed to initialise Firebase Admin — FCM disabled")
+    except Exception as error:
+        logger.warning("[FCMTask] Firebase initialization failed error_type=%s", type(error).__name__)
     return _FCM_APP or None
 
 
@@ -142,7 +156,7 @@ def send_fcm_to_user(self, user_id, title, body, data=None, commercial_notice=No
         return
 
     tokens = list(
-        DeviceToken.objects.filter(user_id=user_id).values_list("token", "id")
+        DeviceToken.objects.filter(user_id=user_id).values_list("token", "id", "updated_at")
     )
     if not tokens:
         logger.info(f"[FCMTask] No device tokens for user {user_id} — skipping")
@@ -154,17 +168,26 @@ def send_fcm_to_user(self, user_id, title, body, data=None, commercial_notice=No
         logger.exception("[FCMTask] firebase_admin unavailable — FCM disabled")
         return
 
-    for token, token_id in tokens:
+    for token, token_id, updated_at in tokens:
+        registered = DeviceToken.objects.filter(pk=token_id, user_id=user_id, token=token)
+        if not registered.exists():
+            continue
         try:
             submit_fcm(app, token, title, body, data)
             logger.info(f"[FCMTask] Sent to user {user_id} token_id={token_id}")
         except Exception as e:
             code = getattr(e, "code", None)
-            if code in ("messaging/registration-token-not-registered", "messaging/invalid-argument"):
+            unregistered = isinstance(e, getattr(messaging, "UnregisteredError", ())) or code in (
+                "UNREGISTERED", "messaging/registration-token-not-registered",
+            )
+            invalid_token = code in ("INVALID_ARGUMENT", "messaging/invalid-argument") and (
+                "not a valid fcm registration token" in str(e).lower()
+            )
+            if unregistered or invalid_token:
                 logger.warning(
                     f"[FCMTask] Stale device token (user={user_id}, token_id={token_id}) — deleting"
                 )
-                DeviceToken.objects.filter(id=token_id).delete()
+                registered.filter(updated_at=updated_at).delete()
             else:
                 logger.error("[FCMTask] Send failed user_id=%s device_id=%s error_type=%s", user_id, token_id, type(e).__name__)
 

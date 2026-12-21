@@ -91,6 +91,10 @@ class ItemVariantSize(models.Model):
 class ItemCategory(models.Model):
     brand = models.ForeignKey("business.Brand", null=True, on_delete=models.PROTECT)
     name = models.CharField(max_length=100)
+    size_chart = models.ForeignKey(
+        "ItemType", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="categories",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

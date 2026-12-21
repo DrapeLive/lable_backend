@@ -1,14 +1,14 @@
 from django.urls import path
 
+from .recovery_views import ForgotPasswordView, ManagedResetView, ResetPasswordView, StartFirebaseEmailChangeView
+
 from .views import (
     BrowserCsrfView,
     BrowserLogoutView,
-    ForgotPasswordView,
     LoginView,
     LogoutView,
     ProfileView,
     RefreshSessionView,
-    ResetPasswordView,
     SetOperatorPinView,
     VerifyPinView,
 )
@@ -22,6 +22,9 @@ urlpatterns = [
     path("profile/", ProfileView.as_view(), name="profile"),
     path("forgot-password/", ForgotPasswordView.as_view(), name="forgot-password"),
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
+    path("users/<int:user_id>/password-reset/", ManagedResetView.as_view(), name="managed-password-reset"),
+    path("change-firebase-email/", StartFirebaseEmailChangeView.as_view(), name="change-firebase-email"),
+    path("users/<int:user_id>/change-firebase-email/", StartFirebaseEmailChangeView.as_view(), name="managed-change-firebase-email"),
     path("security-pin/", SetOperatorPinView.as_view(), name="security-pin"),
     path("verify-pin/", VerifyPinView.as_view(), name="verify-pin"),
 ]

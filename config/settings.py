@@ -11,11 +11,15 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from datetime import timedelta
+from ipaddress import ip_network
 import json
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from celery.schedules import crontab
 from decouple import config
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -105,7 +109,9 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "apps.accounts.identity.migrate_django_session_backend",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.accounts.identity.check_django_session",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -201,6 +207,57 @@ CELERY_TASK_SERIALIZER = "json"
 # Path to the Firebase Admin service-account JSON. When empty/None, FCM
 # dispatch is skipped (best-effort) without affecting existing web push.
 FIREBASE_CREDENTIALS = config("FIREBASE_CREDENTIALS", default="") or None
+FIREBASE_AUTH_ENABLED = config("FIREBASE_AUTH_ENABLED", default=False, cast=bool)
+FIREBASE_ENROLLMENT_ENABLED = config("FIREBASE_ENROLLMENT_ENABLED", default=False, cast=bool)
+FIREBASE_PROJECT_ID = config("FIREBASE_PROJECT_ID", default="").strip()
+FIREBASE_AUTH_API_KEY = config("FIREBASE_AUTH_API_KEY", default="").strip()
+FIREBASE_AUTH_CREDENTIALS = config("FIREBASE_AUTH_CREDENTIALS", default="").strip()
+FIREBASE_AUTH_EMULATOR_HOST = config("FIREBASE_AUTH_EMULATOR_HOST", default="").strip()
+
+AUTH_PUBLIC_ORIGIN = config("AUTH_PUBLIC_ORIGIN", default="").strip().rstrip("/")
+AUTH_PLATFORM_LOGIN_URL = config("AUTH_PLATFORM_LOGIN_URL", default="").strip()
+AUTH_ANDROID_APP_LINKS = config("AUTH_ANDROID_APP_LINKS", default="{}", cast=json.loads)
+AUTH_IOS_AGENT_APP_ID = config("AUTH_IOS_AGENT_APP_ID", default="").strip()
+AUTH_RECOVERY_PROXY_NETWORKS = tuple(
+    value.strip() for value in config("AUTH_RECOVERY_PROXY_NETWORKS", default="").split(",") if value.strip()
+)
+AUTH_RECOVERY_RESEND_SECONDS = config("AUTH_RECOVERY_RESEND_SECONDS", default=60, cast=int)
+AUTH_RECOVERY_REDIS_URL = config("AUTH_RECOVERY_REDIS_URL", default=CELERY_BROKER_URL)
+
+
+def auth_https_url(value, *, origin=False):
+    url = urlsplit(value)
+    local_http = (DEBUG or LOOPBACK_ONLY) and url.scheme == "http" and url.hostname in loopback_hosts
+    return bool(
+        url.hostname and (url.scheme == "https" or local_http) and url.username is None
+        and url.password is None and not url.query and not url.fragment and (not origin or not url.path)
+        and not any(character in value for character in ("\\", "\n", "\r", "\t"))
+    )
+
+
+if AUTH_PUBLIC_ORIGIN and not auth_https_url(AUTH_PUBLIC_ORIGIN, origin=True):
+    raise ImproperlyConfigured("AUTH_PUBLIC_ORIGIN must be a fixed HTTPS origin.")
+if AUTH_PLATFORM_LOGIN_URL and not auth_https_url(AUTH_PLATFORM_LOGIN_URL):
+    raise ImproperlyConfigured("AUTH_PLATFORM_LOGIN_URL must be a fixed HTTPS login URL.")
+if not isinstance(AUTH_ANDROID_APP_LINKS, dict) or not 1 <= AUTH_RECOVERY_RESEND_SECONDS <= 86400:
+    raise ImproperlyConfigured("Configure valid Android app links and a positive recovery cooldown.")
+try:
+    for network in AUTH_RECOVERY_PROXY_NETWORKS:
+        ip_network(network)
+except ValueError:
+    raise ImproperlyConfigured("AUTH_RECOVERY_PROXY_NETWORKS requires valid CIDR networks.") from None
+if FIREBASE_AUTH_EMULATOR_HOST:
+    emulator = urlsplit(f"http://{FIREBASE_AUTH_EMULATOR_HOST}")
+    if (
+        not LOOPBACK_ONLY or emulator.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or not emulator.port or emulator.username or emulator.path or emulator.query or emulator.fragment
+        or os.environ.get("FIREBASE_AUTH_EMULATOR_HOST") != FIREBASE_AUTH_EMULATOR_HOST
+    ):
+        raise ImproperlyConfigured("Export FIREBASE_AUTH_EMULATOR_HOST as a loopback host:port for a local backend.")
+if FIREBASE_AUTH_ENABLED and not (FIREBASE_PROJECT_ID and FIREBASE_AUTH_API_KEY and AUTH_PUBLIC_ORIGIN):
+    raise ImproperlyConfigured("Firebase Auth requires a project ID, API key, and public recovery origin.")
+if FIREBASE_ENROLLMENT_ENABLED and not FIREBASE_AUTH_ENABLED:
+    raise ImproperlyConfigured("Enable Firebase Auth before enabling enrollment.")
 
 TALLY_SYNTHETIC_INCIDENTS_ENABLED = False
 TALLY_SYNTHETIC_INCIDENT_ALERT_REASONS = ()
@@ -212,6 +269,7 @@ WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
 WHATSAPP_SENDERS = config("WHATSAPP_SENDERS", default="{}", cast=json.loads)
 
 CELERY_BEAT_SCHEDULE = {
+    "recover-account-delivery": {"task": "apps.accounts.tasks.process_account_recovery", "schedule": 15.0},
     "whatsapp-delivery": {"task": "apps.notification.whatsapp.deliver_whatsapp_statuses", "schedule": 30.0},
     "recover-tally-incidents": {
         "task": "apps.tally.tasks.recover_diagnostic_incidents",
@@ -274,6 +332,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "accounts.User"
+AUTHENTICATION_BACKENDS = ["apps.accounts.identity.StockFlowBackend"]
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
@@ -316,6 +375,7 @@ CORS_ALLOWED_ORIGINS = [
 
 CORS_ALLOW_ALL_ORIGINS = config("CORS_ALLOW_ALL_ORIGINS", default=False, cast=bool)
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ["Retry-After"]
 
 CORS_ALLOW_HEADERS = [
     "content-type",

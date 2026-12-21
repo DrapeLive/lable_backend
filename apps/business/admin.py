@@ -23,6 +23,7 @@ class TenantReferenceAdmin(admin.ModelAdmin):
 class BrandAdmin(admin.ModelAdmin):
     list_display = ('name', 'phone', 'email', 'gst')
     search_fields = ('name', 'email', 'phone')
+    readonly_fields = ("order_notification_admin",)
 
     def get_queryset(self, request):
         rows = super().get_queryset(request)

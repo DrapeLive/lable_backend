@@ -8,6 +8,8 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import Token
 from apps.business.datasets import actor_context
 from apps.accounts.authentication import active_access
+from apps.accounts.firebase_identity import FirebaseUnavailable
+from apps.accounts.identity import credential_is_current
 from apps.accounts.models import SessionMarker
 
 User = get_user_model()
@@ -22,6 +24,9 @@ def issue_ticket(user, access=None):
     token = RealtimeTicket.for_user(user)
     token["scope"] = "ws"
     token["redemption_version"] = 1
+    token["auth_generation"] = access.get("auth_generation", 0) if access else user.auth_generation
+    if access and "firebase_auth_time" in access:
+        token["firebase_auth_time"] = access["firebase_auth_time"]
     token["brand_id"] = user.brand_id
     token["workspace"] = actor_context(user).event_scope or "closed"
     # Renew long-running socket authorization through the normal ticket endpoint.
@@ -51,6 +56,11 @@ def _resolve_ticket(raw_ticket):
     )
     if user is None or token.get("workspace") != (actor_context(user).event_scope or "closed"):
         return None
+    try:
+        if not credential_is_current(user, token):
+            return None
+    except FirebaseUnavailable:
+        return None
     return user, token
 
 
@@ -75,4 +85,4 @@ def redeem_ticket(raw_ticket):
         return None
     if not created:
         return None
-    return user, token["session_until"], token.get("session")
+    return user, token["session_until"], token.get("session"), token.payload

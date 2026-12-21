@@ -7,6 +7,12 @@ from .platform import CompanyViewSet, PlanViewSet, SubAdminView, TenantSubscript
 from .payments import PaymentViewSet, PlatformOverview
 from .platform_sessions import PlatformSessionView, PlatformTokenView
 
+
+class LegacyInvitationView(PasswordResetConfirmView):
+    def get_user(self, uidb64):
+        user = super().get_user(uidb64)
+        return user if user and not user.firebase_uid else None
+
 router = SimpleRouter()
 router.register("companies", CompanyViewSet)
 router.register("plans", PlanViewSet)
@@ -25,7 +31,7 @@ urlpatterns = [
     path("api/subscription/", TenantSubscriptionView.as_view(), name="tenant-subscription"),
     path("api/sub-admins/", SubAdminView.as_view()),
     path("api/sub-admins/<int:user_id>/", SubAdminView.as_view()),
-    path("invite/<uidb64>/<token>/", PasswordResetConfirmView.as_view(
+    path("invite/<uidb64>/<token>/", LegacyInvitationView.as_view(
         template_name="platform/invitation.html", success_url="/invite/complete/",
     ), name="platform-invitation"),
     path("invite/complete/", invitation_complete, name="platform-invitation-complete"),

@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
+from apps.accounts.recovery import schedule_brand_identity_sync
 
 from .models import Brand, CompanySubscription, PlatformAudit, SubscriptionPlan
 from .platform_authentication import PlatformAuthentication
@@ -48,9 +49,12 @@ def create_company(actor, **fields):
 @transaction.atomic
 def set_company_active(actor, company, active):
     company = Brand.objects.select_for_update().get(pk=company.pk)
+    changed = company.is_active != active
     company.is_active = active
     company.deactivated_at = None if active else timezone.now()
     company.save(update_fields=["is_active", "deactivated_at", "updated_at"])
+    if changed:
+        schedule_brand_identity_sync(company.pk)
     audit(actor, "company_reactivated" if active else "company_suspended", company)
 
 
@@ -141,6 +145,8 @@ class CompanyAdminSerializer(serializers.ModelSerializer):
     def get_status(self, user):
         if not user.is_active:
             return "inactive"
+        if user.firebase_uid:
+            return "pending" if user.firebase_sync_pending else "active"
         return "active" if user.has_usable_password() else "pending"
 
 
@@ -267,6 +273,8 @@ class CompanyViewSet(PlatformViewSet, mixins.ListModelMixin, mixins.RetrieveMode
         serializer = CompanyAdminSetupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         admin = serializer.save(brand=company)
+        company.order_notification_admin = admin
+        company.save(update_fields=["order_notification_admin"])
         audit(request.user, "admin_created", company, user_id=admin.pk)
         return Response(CompanyAdminSerializer(admin).data, status=status.HTTP_201_CREATED)
 

@@ -9,6 +9,8 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 from apps.accounts.authentication import active_access
+from apps.accounts.firebase_identity import FirebaseUnavailable
+from apps.accounts.identity import credential_is_current
 
 from .events import COMMERCIAL_ENTITIES, flush_publication_changes, group_name, tail_cursor
 from .models import SyncChange
@@ -32,7 +34,7 @@ def _identity(ticket):
     session = redeem_ticket(ticket)
     if session is None:
         return None
-    user, session_until, access_session = session
+    user, session_until, access_session, credential = session
     if user.brand_id and not user.brand.is_active:
         return None
     from apps.agents.models import Agent
@@ -49,6 +51,7 @@ def _identity(ticket):
         "workspace": actor_context(user).event_scope or "closed",
         "session_until": session_until,
         "access_session": access_session,
+        "credential": credential,
     }
 
 
@@ -58,7 +61,14 @@ def _cursor(company_id):
     return tail_cursor(company_id)
 
 
-@database_sync_to_async
+def _current(user, identity):
+    try:
+        return credential_is_current(user, identity.get("credential", {}))
+    except FirebaseUnavailable:
+        return False
+
+
+@_connection_lookup
 def _commercial_delivery(identity, payload, scope):
     from django.contrib.auth import get_user_model
     from apps.agents.models import Agent
@@ -67,7 +77,7 @@ def _commercial_delivery(identity, payload, scope):
     if time.time() >= identity.get("session_until", float("inf")) or not active_access(identity.get("access_session")):
         return None
     user = get_user_model().objects.filter(pk=identity["user_id"], role=identity["role"], is_active=True).first()
-    if user is None or user.brand_id != identity["company_id"] or (user.brand_id and not user.brand.is_active):
+    if user is None or user.brand_id != identity["company_id"] or not _current(user, identity):
         return None
     context = actor_context(user)
     if (context.event_scope or "closed") != identity["workspace"]:
@@ -92,7 +102,7 @@ def _live_identity(identity, *, check_workspace=False):
     user = get_user_model().objects.filter(
         pk=identity["user_id"], brand_id=identity["company_id"] or None, role=identity["role"], is_active=True,
     ).first()
-    if user is None or (user.brand_id and not user.brand.is_active):
+    if user is None or not _current(user, identity):
         return False
     if user.role == "AGENT" and not (
         getattr(user, "agent", None) and user.agent.is_active and user.agent.pk == identity["agent_id"]
@@ -200,6 +210,9 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
                 await self.close(code=CLOSE_STALE)
             return
         if self.hints_only:
+            if not await _live_identity(self.identity, check_workspace=True):
+                await self.close(code=CLOSE_STALE)
+                return
             await self.send_json({"type": "sync.hint", "cursor": payload["sequence"]})
             return
         if payload["entity"] in COMMERCIAL_ENTITIES:
@@ -220,6 +233,9 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
 
     async def sync_batch(self, event):
         if self.hints_only and all(item["payload"]["entity"] != "workspace" for item in event["events"]):
+            if not await _live_identity(self.identity, check_workspace=True):
+                await self.close(code=CLOSE_STALE)
+                return
             await self.send_json({"type": "sync.hint", "cursor": event["events"][-1]["payload"]["sequence"]})
             return
         for item in event["events"]:

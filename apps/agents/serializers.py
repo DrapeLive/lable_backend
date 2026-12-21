@@ -89,9 +89,14 @@ class AgentItemSerializer(serializers.ModelSerializer):
 
 
 class AgentUserSerializer(serializers.ModelSerializer):
+    firebase_managed = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username", "email", "role", "display_name")
+        fields = ("id", "username", "email", "role", "display_name", "firebase_managed")
+
+    def get_firebase_managed(self, user) -> bool:
+        return bool(user.firebase_uid)
 
 
 class InactiveAgentSerializer(serializers.ModelSerializer):
@@ -191,20 +196,34 @@ class AgentSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         user = instance.user
+        if user.firebase_uid:
+            messages = {}
+            if validated_data.get("password"):
+                messages["password"] = "Send a password reset link for this account."
+            if "email" in validated_data and validated_data["email"] != user.email:
+                messages["email"] = "Use the verified sign-in email change for this account."
+            if messages:
+                raise serializers.ValidationError(messages)
+        fields = []
         if "username" in validated_data and validated_data["username"] != user.username:
             user.username = validated_data["username"]
+            fields.append("username")
         if "email" in validated_data and validated_data["email"] != user.email:
             user.email = validated_data["email"]
+            fields.append("email")
         if "password" in validated_data:
             password = validated_data["password"]
             if password and not user.check_password(password):
                 user.password = make_password(password)
+                fields.append("password")
         if (
             "display_name" in validated_data
             and validated_data["display_name"] != user.display_name
         ):
             user.display_name = validated_data["display_name"]
-        user.save()
+            fields.append("display_name")
+        if fields:
+            user.save(update_fields=fields)
         if (
             "contact" in validated_data
             and validated_data["contact"] != instance.contact

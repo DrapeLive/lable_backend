@@ -6,7 +6,7 @@ from .models import User
 class LoginRequestSerializer(serializers.Serializer):
     username = serializers.CharField(required=False)
     email = serializers.EmailField(required=False)
-    password = serializers.CharField(write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=1024)
 
     def validate(self, data):
         username = data.get('username')
@@ -18,25 +18,11 @@ class LoginRequestSerializer(serializers.Serializer):
                 {"error": "Username or email is required"}
             )
 
-        if email:
-            try:
-                user_obj = User.objects.get(email__iexact=email)
-                username = user_obj.username
-            except User.DoesNotExist:
-                raise serializers.ValidationError(
-                    {"error": "No account found for this email"}
-                )
-
-        user = authenticate(username=username, password=password)
+        user = authenticate(username=username, email=email, password=password, trim_legacy=True)
 
         if user is None:
             raise serializers.ValidationError(
-                {"error": "Invalid password"}
-            )
-
-        if not user.is_active:
-            raise serializers.ValidationError(
-                {"error": "This account has been deactivated"}
+                {"error": "Invalid email or password"}
             )
 
         data['user'] = user
