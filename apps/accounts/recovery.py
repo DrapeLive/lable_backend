@@ -16,10 +16,11 @@ from . import firebase_identity
 from .identity import account_enabled, get_email_account
 from .models import PasswordResetToken, RecoveryDelivery, User
 
-
 logger = logging.getLogger(__name__)
 CLIENTS = ("admin", "agent", "console")
-ACCEPTED_MESSAGE = "If an account exists with this email, a password reset link will be sent."
+ACCEPTED_MESSAGE = (
+    "If an account exists with this email, a password reset link will be sent."
+)
 UNAVAILABLE_MESSAGE = "Password recovery is temporarily unavailable. Please try again."
 INVALID_LINK = "This link is invalid or expired. Please request a new one."
 MIN_PASSWORD_LENGTH = 12
@@ -60,7 +61,9 @@ def request_ip(request):
         peer = ip_address(request.META.get("REMOTE_ADDR", ""))
     except ValueError:
         return "0.0.0.0"
-    networks = tuple(ip_network(value) for value in settings.AUTH_RECOVERY_PROXY_NETWORKS)
+    networks = tuple(
+        ip_network(value) for value in settings.AUTH_RECOVERY_PROXY_NETWORKS
+    )
     hops = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")
     for hop in reversed(hops[-20:]):
         if not any(peer in network for network in networks):
@@ -77,21 +80,33 @@ def _key(kind, value):
 
 
 def _redis():
-    return Redis.from_url(settings.AUTH_RECOVERY_REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
+    return Redis.from_url(
+        settings.AUTH_RECOVERY_REDIS_URL, socket_connect_timeout=2, socket_timeout=2
+    )
 
 
 def rate_limit_ip(ip, operation="send"):
     address = ip_address(ip)
-    bucket = str(ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
+    bucket = (
+        str(ip_network((address, 64), strict=False))
+        if address.version == 6
+        else str(address)
+    )
     with _redis() as connection:
         return max(0, connection.eval(_INCREMENT, 1, _key(operation, bucket), 900, 10))
 
 
 def address_admitted(email):
     with _redis() as connection:
-        return bool(connection.eval(
-            _ADMIT_ADDRESS, 2, _key("cooldown", email), _key("day", email), settings.AUTH_RECOVERY_RESEND_SECONDS,
-        ))
+        return bool(
+            connection.eval(
+                _ADMIT_ADDRESS,
+                2,
+                _key("cooldown", email),
+                _key("day", email),
+                settings.AUTH_RECOVERY_RESEND_SECONDS,
+            )
+        )
 
 
 def public_origin():
@@ -116,17 +131,25 @@ def queue_recovery(email, client, ip, *, target_user_id=None):
     if not address_admitted(email):
         return
     RecoveryDelivery.objects.create(
-        email=email, client=client, client_ip=ip, target_user_id=target_user_id,
+        email=email,
+        client=client,
+        client_ip=ip,
+        target_user_id=target_user_id,
     )
 
 
 def send_link(email, subject, action, url):
-    if send_mail(
-        f"StockFlow — {subject}",
-        f"{action}\n\n{url}\n\nThis link expires in 30 minutes. "
-        "If you didn't request it, you can ignore this email.",
-        None, [email], fail_silently=False,
-    ) != 1:
+    if (
+        send_mail(
+            f"StockFlow — {subject}",
+            f"{action}\n\n{url}\n\nThis link expires in 30 minutes. "
+            "If you didn't request it, you can ignore this email.",
+            None,
+            [email],
+            fail_silently=False,
+        )
+        != 1
+    ):
         raise RuntimeError("Recovery email was not accepted for delivery")
 
 
@@ -136,19 +159,26 @@ def issue_django_code(user):
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=user.pk)
         if (
-            user.firebase_uid or not account_enabled(user) or not user.has_usable_password()
+            user.firebase_uid
+            or not account_enabled(user)
+            or not user.has_usable_password()
             or user.email != previously_selected_email
         ):
             raise InvalidRecoveryLink()
         PasswordResetToken.objects.create(
-            user=user, token=digest(code), email_snapshot=user.email,
-            auth_generation=user.auth_generation, expires_at=timezone.now() + LINK_LIFETIME,
+            user=user,
+            token=digest(code),
+            email_snapshot=user.email,
+            auth_generation=user.auth_generation,
+            expires_at=timezone.now() + LINK_LIFETIME,
         )
     return code, user.email
 
 
 def deliver_once(delivery_id):
-    claimed = RecoveryDelivery.objects.filter(pk=delivery_id, claimed_at=None).update(claimed_at=timezone.now())
+    claimed = RecoveryDelivery.objects.filter(pk=delivery_id, claimed_at=None).update(
+        claimed_at=timezone.now()
+    )
     if not claimed:
         return
     row = RecoveryDelivery.objects.get(pk=delivery_id)
@@ -157,20 +187,32 @@ def deliver_once(delivery_id):
         if row.created_at + LINK_LIFETIME <= timezone.now():
             return
         user = get_email_account(row.email)
-        if not user or not account_enabled(user) or (row.target_user_id and row.target_user_id != user.pk):
+        if (
+            not user
+            or not account_enabled(user)
+            or (row.target_user_id and row.target_user_id != user.pk)
+        ):
             return
         origin = public_origin()
         if not origin:
             result = "failed"
             return
-        if user.firebase_uid:
-            if user.firebase_sync_pending:
-                return
-            firebase_identity.send_reset(user, origin + return_path(row.client), row.client_ip)
-        else:
-            code, email = issue_django_code(user)
-            send_link(email, "Reset your password", "Set a new StockFlow password.",
-                      f"{origin}/account/reset/{row.client}/#{code}")
+        if not settings.FIREBASE_AUTH_ENABLED:
+            result = "failed"
+            return
+
+        if not user.firebase_uid:
+            return
+
+        if user.firebase_sync_pending:
+            return
+
+        firebase_identity.send_reset(
+            user,
+            origin + return_path(row.client),
+            row.client_ip,
+        )
+
         result = "sent"
     except (InvalidRecoveryLink, firebase_identity.FirebaseRejected):
         pass
@@ -178,29 +220,48 @@ def deliver_once(delivery_id):
         # Provider exceptions can contain addresses or transport details. A
         # timeout after submission is ambiguous, so never send the same job again.
         result = "failed"
-        logger.warning("Password recovery delivery failed", extra={"recovery_delivery_id": delivery_id})
+        logger.warning(
+            "Password recovery delivery failed",
+            extra={"recovery_delivery_id": delivery_id},
+        )
     finally:
-        RecoveryDelivery.objects.filter(pk=delivery_id).update(email="", client_ip=None, result=result)
+        RecoveryDelivery.objects.filter(pk=delivery_id).update(
+            email="", client_ip=None, result=result
+        )
 
 
 def _eligible_code(entry, user):
     return bool(
-        entry and not entry.used and entry.expires_at > timezone.now()
-        and entry.email_snapshot == user.email and entry.auth_generation == user.auth_generation
-        and not user.firebase_uid and account_enabled(user)
+        entry
+        and not entry.used
+        and entry.expires_at > timezone.now()
+        and entry.email_snapshot == user.email
+        and entry.auth_generation == user.auth_generation
+        and not user.firebase_uid
+        and account_enabled(user)
     )
 
 
 def code_is_valid(code):
-    entry = PasswordResetToken.objects.select_related("user__brand").filter(token=digest(code)).first()
+    entry = (
+        PasswordResetToken.objects.select_related("user__brand")
+        .filter(token=digest(code))
+        .first()
+    )
     return bool(entry and _eligible_code(entry, entry.user))
 
 
 @transaction.atomic
 def reset_password(code, password):
     value = digest(code)
-    user_id = PasswordResetToken.objects.filter(token=value).values_list("user_id", flat=True).first()
-    user = User.objects.select_for_update().filter(pk=user_id).first() if user_id else None
+    user_id = (
+        PasswordResetToken.objects.filter(token=value)
+        .values_list("user_id", flat=True)
+        .first()
+    )
+    user = (
+        User.objects.select_for_update().filter(pk=user_id).first() if user_id else None
+    )
     entry = PasswordResetToken.objects.filter(token=value).first() if user else None
     if not _eligible_code(entry, user):
         raise InvalidRecoveryLink()
@@ -214,7 +275,9 @@ def validate_recovery_password(password, user):
     from django.core.exceptions import ValidationError
 
     if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
-        raise ValidationError(f"Use between {MIN_PASSWORD_LENGTH} and {MAX_PASSWORD_LENGTH} characters.")
+        raise ValidationError(
+            f"Use between {MIN_PASSWORD_LENGTH} and {MAX_PASSWORD_LENGTH} characters."
+        )
     validate_password(password, user=user)
 
 
