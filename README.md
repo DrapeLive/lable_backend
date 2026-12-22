@@ -91,9 +91,13 @@ python manage.py copy_media_to_s3
 ```
 
 The command is safe to rerun; existing objects are skipped unless
-`--overwrite` is passed. Orphan cleanup works with both local and object
-storage, but the scheduled task is disabled by default when `USE_S3=True` until
-you set `MEDIA_ORPHAN_CLEANUP_ENABLED=True`.
+`--overwrite` is passed. It lists the bucket before copying to validate access.
+If it reports `AccessDenied`/`Forbidden`, check that the access key has a
+`ReadWrite` or `Editor` bucket role for `TIGRIS_BUCKET_NAME` and that
+`TIGRIS_ENDPOINT_URL` and `TIGRIS_REGION` match the key's dashboard details.
+Orphan cleanup works with both local and object storage, but the scheduled task
+is disabled by default when `USE_S3=True` until you set
+`MEDIA_ORPHAN_CLEANUP_ENABLED=True`.
 
 A real PostgreSQL instance is required for testing production migrations
 and concurrent reservation and subscription writes.

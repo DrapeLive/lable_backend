@@ -1,12 +1,13 @@
 import os
 import tempfile
 from io import StringIO
+from unittest import mock
 from urllib.parse import quote
 
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, Storage
-from django.core.management import call_command
+from django.core.management import call_command, CommandError
 from django.test import RequestFactory, TestCase, override_settings
 
 from apps.business.models import Brand
@@ -188,3 +189,21 @@ class S3MediaIntegrationTests(TestCase):
         call_command("copy_media_to_s3", "--overwrite", stdout=StringIO())
         with storage.open("items/1/legacy.jpg", "rb") as stored:
             self.assertEqual(stored.read(), b"changed")
+
+    def test_copy_media_to_s3_reports_bucket_access_error(self):
+        os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
+
+        class AccessDenied(Exception):
+            response = {
+                "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            }
+
+        def deny_listdir(*args):
+            raise AccessDenied()
+
+        with mock.patch.object(FakeS3Storage, "listdir", deny_listdir):
+            with self.assertRaisesMessage(
+                CommandError, "AccessDenied - Access Denied - HTTP 403"
+            ):
+                call_command("copy_media_to_s3", "--dry-run", stdout=StringIO())
