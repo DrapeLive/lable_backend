@@ -158,7 +158,6 @@ EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@example.com")
 
 # VAPID
-PUBLIC_VAPID_KEY = config("PUBLIC_VAPID_KEY", "")
 PRIVATE_VAPID_KEY = config("PRIVATE_VAPID_KEY", "")
 
 

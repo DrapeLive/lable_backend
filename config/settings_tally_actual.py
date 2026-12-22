@@ -36,7 +36,7 @@ CACHES = {alias: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "L
           for alias in ("default", "realtime")}
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 FIREBASE_CREDENTIALS = None
-PUBLIC_VAPID_KEY = PRIVATE_VAPID_KEY = ""
+PRIVATE_VAPID_KEY = ""
 SYNC_REALTIME_ENABLED = False
 TALLY_OUTBOUND_WRITES_ENABLED = False
 TALLY_INVOICE_WRITES_ENABLED = False

@@ -37,7 +37,7 @@ MEDIA_ROOT = ROOT / "media"
 STATIC_ROOT = ROOT / "staticfiles"
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 FIREBASE_CREDENTIALS = None
-PUBLIC_VAPID_KEY = PRIVATE_VAPID_KEY = ""
+PRIVATE_VAPID_KEY = ""
 CELERY_BEAT_SCHEDULE = {}
 CELERY_RESULT_BACKEND = "cache+memory://"
 SYNC_REALTIME_ENABLED = False

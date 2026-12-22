@@ -51,3 +51,5 @@ firebase-auth-service-account.json
 *.sql.gz
 backups/
 ~/restore/
+
+/apps/secrets
