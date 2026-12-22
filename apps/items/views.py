@@ -22,12 +22,13 @@ from apps.accounts.permissions import IsCompanyOperator, IsAgentOrAdmin, admin_b
 from apps.agents.models import Agent, AgentItem
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import commercial_operation
+from apps.business.models import Brand
 from apps.orders.models import OrderItem
 from apps.orders.utils import PIECE_COUNT, SIZE_MAPPING
 from apps.sync.events import defer_publication_changes, flush_publication_changes, pruned_through, tail_cursor
 from apps.sync.models import SyncChange
 
-from .models import Item, ItemCategory, ItemVariant, ItemVariantSize, SizeRange
+from .models import Item, ItemCategory, ItemType, ItemVariant, ItemVariantSize, SizeRange
 from .size_charts import adjust_range, item_ranges, ranges_for_type, resolve_range, variant_ranges
 from .catalogue_sync import catalogue_page
 from .serializers import (
@@ -764,6 +765,18 @@ class ItemCategoryViewSet(ModelViewSet):
     def _save(self, serializer, **fields):
         try:
             with transaction.atomic():
+                chart = serializer.validated_data.get("size_chart")
+                if chart is not None:
+                    company = Brand.objects.select_for_update().only("pk").get(pk=self.request.user.brand_id)
+                    if not ItemType.objects.filter(pk=chart.pk, brand=company, is_active=True).exists():
+                        raise serializers.ValidationError({"size_chart_id": "Select an active size chart from this company."})
+                if serializer.instance is not None:
+                    # Reload after locking so a concurrent rename cannot restore an old chart assignment.
+                    serializer.instance = get_object_or_404(
+                        ItemCategory.objects.select_for_update(),
+                        pk=serializer.instance.pk,
+                        brand_id=self.request.user.brand_id,
+                    )
                 serializer.save(**fields)
         except IntegrityError as error:
             raise serializers.ValidationError({"name": "This category already exists."}) from error

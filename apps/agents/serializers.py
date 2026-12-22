@@ -38,8 +38,8 @@ class AgentItemListSerializer(serializers.Serializer):
 
     @staticmethod
     def get_image_url(image_obj, request=None):
-        if request and image_obj:
-            return variant_media_url(request, image_obj.url)
+        if image_obj and request:
+            return variant_media_url(request, image_obj.name)
         elif image_obj:
             return image_obj.url
         return None

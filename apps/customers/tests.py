@@ -207,10 +207,12 @@ class CustomerCreateNotifyTests(TestCase):
             self.client.credentials(**get_auth_header(self.admin_user))
             response = self.client.post(
                 LIST_URL,
-                {"name": "Admin Shop", "contact": "8888888888"},
+                {"name": "Admin Shop", "contact": "8888888888", "whatsapp_opt_in": True},
                 format="json",
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(response.data["contact"], "8888888888")
+            self.assertNotIn("whatsapp_opt_in", response.data)
 
         self.assertFalse(web.apply_async.called)
         self.assertFalse(fcm.apply_async.called)

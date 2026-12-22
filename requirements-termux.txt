@@ -28,6 +28,12 @@ automat==25.4.16
     # via twisted
 billiard==4.2.4
     # via celery
+boto3==1.45.6
+    # via django-storages
+botocore==1.45.6
+    # via
+    #   boto3
+    #   s3transfer
 cachecontrol==0.14.4
     # via firebase-admin
 cbor2==5.9.0
@@ -91,6 +97,8 @@ django-cors-headers==4.9.0
 django-extensions==4.1
     # via stock-flow-backend
 django-rest-passwordreset==1.5.0
+    # via stock-flow-backend
+django-storages==1.14.6
     # via stock-flow-backend
 djangorestframework==3.16.1
     # via
@@ -173,6 +181,10 @@ incremental==24.11.0
     # via twisted
 inflection==0.5.1
     # via drf-spectacular
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
 jsonschema==4.26.0
     # via drf-spectacular
 jsonschema-specifications==2025.9.1
@@ -260,6 +272,8 @@ rpds-py==2026.11.1
     # via
     #   jsonschema
     #   referencing
+s3transfer==0.19.5
+    # via boto3
 service-identity==26.1.0
     # via twisted
 six==1.17.0

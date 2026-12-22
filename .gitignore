@@ -1,5 +1,6 @@
 # Django
 db.sqlite3
+celerybeat-schedule*
 media/
 local_settings.py
 

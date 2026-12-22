@@ -98,7 +98,6 @@ class SubscriptionPlan(models.Model):
     items = models.PositiveIntegerField(null=True, blank=True)
     orders = models.PositiveIntegerField(null=True, blank=True)
     tally = models.BooleanField(default=False)
-    whatsapp = models.BooleanField(default=False)
     reference_price_paise = models.PositiveBigIntegerField(null=True, blank=True)
     reference_term_days = models.PositiveSmallIntegerField(null=True, blank=True)
 

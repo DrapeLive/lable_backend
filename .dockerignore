@@ -15,6 +15,7 @@ ENV/
 media/
 staticfiles/
 db.sqlite3
+celerybeat-schedule*
 backups/
 
 .git/

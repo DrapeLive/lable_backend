@@ -21,6 +21,12 @@ REGISTER_URL = "/api/notification/register-token/"
 UNREGISTER_URL = "/api/notification/unregister-token/"
 
 
+class RetiredNotificationRoutesTests(TestCase):
+    def test_whatsapp_routes_are_gone(self):
+        self.assertEqual(self.client.get("/api/notification/whatsapp/").status_code, 404)
+        self.assertEqual(self.client.post("/api/notification/whatsapp/webhook/").status_code, 404)
+
+
 def get_auth_header(user):
     refresh = RefreshToken.for_user(user)
     return {"HTTP_AUTHORIZATION": f"Bearer {refresh.access_token}"}

@@ -1,7 +1,6 @@
 """Item lifecycle helpers shared by the API, the purge command and Celery."""
 
 import logging
-import os
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -59,15 +58,16 @@ def adjust_variant_stock(variant_id, sizes, quantity):
 def delete_item_keep_history(item):
     """Soft-delete an item exactly like the manual admin DELETE endpoint.
 
-    Keeps every Order/OrderItem/OrderLog row intact; removes on-disk variant
+    Keeps every Order/OrderItem/OrderLog row intact; removes stored variant
     images only when no OrderItem references the variant.
     """
+    from .media import delete_storage_file
+
     for variant in item.variants.all():
         if variant.image:
             is_referenced = OrderItem.objects.filter(variant=variant).exists()
             if not is_referenced:
-                if variant.image.path and os.path.exists(variant.image.path):
-                    os.remove(variant.image.path)
+                delete_storage_file(variant.image.storage, variant.image.name)
 
     touch_catalog(item)
     item.is_deleted = True

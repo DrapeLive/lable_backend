@@ -121,16 +121,14 @@ class OrderItemSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         request = self.context.get("request")
 
-        variant_image = data.get("variant_image")
-
-        if not variant_image and request:
-            if instance.variant and instance.variant.image:
-                variant_image = variant_media_url(request, instance.variant.image.url)
-                data["variant_image"] = variant_image
-        elif variant_image and request:
-            data["variant_image"] = variant_media_url(request, variant_image)
-        if data.get("variant_image_display") and request:
-            data["variant_image_display"] = variant_media_url(request, data["variant_image_display"])
+        raw_image = data.get("variant_image")
+        if not raw_image and instance.variant and instance.variant.image:
+            raw_image = instance.variant.image.name
+        resolved_image = variant_media_url(request, raw_image) if raw_image else raw_image
+        if "variant_image" in data:
+            data["variant_image"] = resolved_image
+        if "variant_image_display" in data:
+            data["variant_image_display"] = resolved_image
 
         return data
 
@@ -320,12 +318,8 @@ class AddOrderItemSerializer(serializers.Serializer):
         attrs["variant"] = variant
         attrs["item"] = variant.item
 
-        request = self.context.get("request")
-        image_url = getattr(variant.image, "url", None) if variant.image else None
-        if request and image_url:
-            attrs["variant_image"] = request.build_absolute_uri(image_url)
-        else:
-            attrs["variant_image"] = None
+        # Persist the stable storage key, not a signed/expiring URL.
+        attrs["variant_image"] = variant.image.name if variant.image else None
 
         attrs["item_name"] = variant.item.name
         attrs["item_price"] = variant.item.price
@@ -366,10 +360,10 @@ class UnpackedOrderItemSerializer(serializers.Serializer):
         request = self.context.get("request")
         image = obj.variant_image
         if not image and obj.variant and obj.variant.image:
-            image = obj.variant.image.url
-        if image and request and not image.startswith("http"):
-            image = request.build_absolute_uri(image)
-        return image
+            image = obj.variant.image.name
+        if not image:
+            return image
+        return variant_media_url(request, image)
 
     def get_piece_count(self, obj):
         return line_piece_count(obj)

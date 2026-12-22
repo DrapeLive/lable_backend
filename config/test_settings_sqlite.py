@@ -1,5 +1,13 @@
 from .settings import *  # noqa
 
+# Tests always use local media storage, even if the developer's .env enables S3.
+STORAGES = {
+    **STORAGES,
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+}
+
 SECURE_SSL_REDIRECT = False
 
 CHANNEL_LAYERS = {

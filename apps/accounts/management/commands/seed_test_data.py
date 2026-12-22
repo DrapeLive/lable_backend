@@ -364,7 +364,7 @@ class Command(BaseCommand):
                             item_type=item.type,
                             item_name=item.name,
                             item_price=item.price,
-                            variant_image=variant.image.url if variant.image else "",
+                            variant_image=variant.image.name if variant.image else "",
                             size_group=size_group,
                             size=size,
                             quantity=quantity,

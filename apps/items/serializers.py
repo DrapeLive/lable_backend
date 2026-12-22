@@ -10,7 +10,7 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework import serializers
 
-from apps.items.media import variant_media_url
+from apps.items.media import delete_storage_file, variant_media_url
 from apps.business.models import Brand
 from apps.business.subscriptions import require_capacity
 from apps.orders.utils import SIZE_MAPPING
@@ -65,9 +65,15 @@ class ItemVariantSerializer(serializers.ModelSerializer):
         return variant
 
     def update(self, instance, validated_data):
+        old_image = instance.image.name if instance.image else ""
+        old_storage = instance.image.storage if instance.image else None
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+
+        new_image = instance.image.name if instance.image else ""
+        if old_image and old_image != new_image and old_storage is not None:
+            delete_storage_file(old_storage, old_image)
 
         if instance.item_id:
             touch_catalog(instance.item)
@@ -253,6 +259,11 @@ class CreateItemSerializer(serializers.Serializer):
             brand = request_user.brand
 
         require_capacity(brand.pk, "items")
+        chart_id = validated_data.get("item_type_id")
+        if chart_id is not None and not ItemType.objects.select_for_update().filter(
+            pk=chart_id, brand=brand, is_active=True,
+        ).exists():
+            raise serializers.ValidationError({"item_type_id": "Size chart is unavailable."})
         item = Item.objects.create(
             name=validated_data["name"],
             description=validated_data.get("description", ""),
@@ -260,7 +271,7 @@ class CreateItemSerializer(serializers.Serializer):
             fabric=validated_data.get("fabric", ""),
             price=validated_data["price"],
             type=validated_data["type"],
-            item_type_id=validated_data.get("item_type_id"),
+            item_type_id=chart_id,
             brand=brand,
         )
 
@@ -457,7 +468,7 @@ class CustomerRequirementSerializer(serializers.Serializer):
         request = self.context.get("request")
         image = obj.variant_image
         if not image and obj.variant and obj.variant.image:
-            image = obj.variant.image.url
-        if image and request and not image.startswith("http"):
-            image = request.build_absolute_uri(image)
-        return image
+            image = obj.variant.image.name
+        if not image:
+            return image
+        return variant_media_url(request, image)

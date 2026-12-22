@@ -41,7 +41,6 @@ from apps.agents.models import Agent, AgentItem
 from apps.items.models import ItemVariant, ItemVariantSize
 from apps.items.services import adjust_variant_stock
 from apps.business.subscriptions import feature_enabled, record_order_placement
-from apps.notification.whatsapp import enqueue_status
 from apps.notification.utils import notify_user_safely
 from apps.notification.order_notifications import AGENT_ORDER_PLACED, AGENT_ORDER_TITLE, designated_order_admin_id
 from apps.sync.events import defer_publication_changes, record_change
@@ -643,7 +642,6 @@ def place_draft_order(order, data, *, placed_by):
             order.notes = notes
 
         order.save()
-        enqueue_status(order, notice["brand_id"], "PLACED")
 
         _schedule_placed_order_notification(order, placed_by, notice, admin_ids)
 
@@ -1922,7 +1920,6 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 if lr_number:
                     order.lr_number = lr_number
                 order.save()
-                enqueue_status(order, context.brand_id, "DISPATCHED")
 
                 OrderLog.objects.create(
                     order=order,
@@ -2024,7 +2021,6 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 order.lr_number = lr_number
 
             order.save()
-            enqueue_status(order, context.brand_id, "DISPATCHED")
 
             # Remove viewed entries for non-pending/packed orders
             UserViewedOrder.objects.filter(order=order).delete()

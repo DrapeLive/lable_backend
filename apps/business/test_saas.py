@@ -6,7 +6,7 @@ from apps.accounts.models import User
 from apps.agents.models import Agent
 from apps.business.models import Brand, CompanySubscription, SubscriptionOrderUsage, SubscriptionPlan
 from apps.customers.models import Customer
-from apps.items.models import Item, ItemCategory, ItemVariantSize
+from apps.items.models import Item, ItemCategory, ItemType, ItemVariantSize, SizeRange
 from apps.orders.models import Order, OrderItem
 
 
@@ -153,9 +153,96 @@ class SaaSOperationsTests(TestCase):
             username="staff", email="staff@example.com", role="SUB_ADMIN", brand=self.company,
         )
         self.client.force_authenticate(sub_admin)
-        self.assertEqual(self.client.get("/api/subscription/").status_code, 200)
+        subscription = self.client.get("/api/subscription/")
+        self.assertEqual(subscription.status_code, 200)
+        self.assertEqual(subscription.data["features"], {"tally": False})
         self.assertEqual(self.client.get("/api/items/types/?configure=1").status_code, 403)
         self.assertEqual(self.client.get("/api/platform/companies/").status_code, 403)
+
+    def test_delete_size_chart_preserves_history_and_hides_it_from_catalogue(self):
+        chart = self.create_chart()
+        product = self.create_item(chart)
+        endpoint = f"/api/items/types/{chart['id']}/"
+        blocked = self.client.delete(endpoint)
+        self.assertEqual(blocked.status_code, 409, blocked.data)
+        self.assertEqual(blocked.data["code"], "size_chart_in_use")
+
+        range_id = chart["order_creation_sizes"][0]["id"]
+        order = Order.objects.create(customer=self.customer, agent=self.agent, created_by=self.admin)
+        line = self.client.post(f"/api/orders/{order.pk}/add-item/", {
+            "qr_code": product["variants"][0]["qr_code"], "quantity": 1, "size_range_id": range_id,
+        }, format="json")
+        self.assertEqual(line.status_code, 201, line.data)
+        self.admin.set_pin("123456")
+        self.admin.save()
+        product_url = f"/api/items/{product['id']}/"
+        rejected = self.client.delete(product_url, {"pin": "654321"}, format="json")
+        self.assertEqual(rejected.status_code, 403, rejected.data)
+        deleted = self.client.delete(product_url, {"pin": "123456"}, format="json")
+        self.assertEqual(deleted.status_code, 204, deleted.data)
+        self.assertTrue(Item.objects.get(pk=product["id"]).is_deleted)
+
+        response = self.client.delete(endpoint)
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertEqual(self.client.get(endpoint).status_code, 404)
+        self.assertEqual(self.client.get("/api/items/types/?configure=1").data, [])
+        self.assertEqual(self.client.get("/api/items/types/").data, [])
+        self.assertEqual(self.client.delete(endpoint).status_code, 404)
+        self.assertFalse(ItemType.objects.get(pk=chart["id"]).is_active)
+        self.assertTrue(SizeRange.objects.filter(pk=range_id).exists())
+        self.assertTrue(OrderItem.objects.filter(order=order, size_range_id=range_id).exists())
+        duplicate = self.client.post("/api/items/types/", {
+            "code": chart["code"], "name": chart["name"], "sizes": chart["sizes"],
+            "ranges": [
+                {"label": "20", "use": use, "members": ["20"]}
+                for use in ("item", "order")
+            ],
+        }, format="json")
+        self.assertEqual(duplicate.status_code, 400, duplicate.data)
+        self.assertIn("code", duplicate.data)
+
+    def test_delete_size_chart_is_tenant_scoped_and_blocks_category_defaults(self):
+        chart = self.create_chart()
+        endpoint = f"/api/items/types/{chart['id']}/"
+        category = ItemCategory.objects.create(brand=self.company, name="Shoes", size_chart_id=chart["id"])
+        outsider = User.objects.create_user(
+            username="outside", email="outside@example.com", role="ADMIN", brand=self.other,
+        )
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.client.delete(endpoint).status_code, 404)
+        self.client.force_authenticate(self.agent_user)
+        self.assertEqual(self.client.delete(endpoint).status_code, 403)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.delete("/api/items/types/").status_code, 405)
+        blocked = self.client.delete(endpoint)
+        self.assertEqual(blocked.status_code, 409, blocked.data)
+        self.assertIn("Item Categories", blocked.data["detail"])
+        category.refresh_from_db()
+        self.assertEqual(category.size_chart_id, chart["id"])
+        cleared = self.client.patch(
+            f"/api/items/categories/{category.pk}/", {"size_chart_id": None}, format="json",
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.data)
+        self.assertEqual(self.client.delete(endpoint).status_code, 204)
+
+    def test_delete_size_chart_blocks_active_tally_rules(self):
+        from apps.tally.models import TallyCompanyConnection, TallyMappingRule, TallyStockMasterConfiguration
+
+        chart = self.create_chart()
+        endpoint = f"/api/items/types/{chart['id']}/"
+        connection = TallyCompanyConnection.objects.create(company=self.company, external_id="catalogue")
+        mapping = TallyStockMasterConfiguration.objects.create(
+            company=self.company, connection=connection, category=f"size-chart:{chart['id']}",
+        )
+        self.assertEqual(self.client.delete(endpoint).status_code, 409)
+        TallyStockMasterConfiguration.objects.filter(pk=mapping.pk).update(is_active=False)
+        rule = TallyMappingRule.objects.create(
+            company=self.company, connection=connection, rule_name="Chart rule",
+            match_condition={"item_category": f"size-chart:0{chart['id']}"},
+        )
+        self.assertEqual(self.client.delete(endpoint).status_code, 409)
+        TallyMappingRule.objects.filter(pk=rule.pk).update(is_active=False)
+        self.assertEqual(self.client.delete(endpoint).status_code, 204)
 
     def test_categories_are_tenant_scoped_and_separate_from_range_inventory(self):
         chart = self.create_chart()
@@ -299,39 +386,6 @@ class SaaSOperationsTests(TestCase):
         self.assertEqual(line.size_members, ["M", "L", "XL"])
         self.assertEqual(line.pieces_per_set, 3)
         self.assertEqual(dict(variant.sizes.values_list("size", "stock")), {"M": 8, "L": 8, "XL": 8})
-
-    def test_whatsapp_outbox_checks_consent_plan_and_delivery_identity(self):
-        from unittest.mock import Mock, patch
-
-        from django.test import override_settings
-        from apps.notification.models import WhatsAppConfiguration, WhatsAppDelivery
-        from apps.notification.whatsapp import deliver_whatsapp_statuses, enqueue_status
-
-        config = WhatsAppConfiguration.objects.create(
-            brand=self.company, phone_number_id="123", placed_template="order_placed",
-            dispatched_template="order_dispatched", enabled=True,
-        )
-        self.customer.contact = "+919876543210"
-        self.customer.whatsapp_opt_in = True
-        self.customer.save(update_fields=["contact", "whatsapp_opt_in"])
-        order = Order.objects.create(customer=self.customer, agent=self.agent)
-        enqueue_status(order, self.company.pk, "PLACED")
-        self.assertFalse(WhatsAppDelivery.objects.exists())
-        self.free.whatsapp = True
-        self.free.save(update_fields=["whatsapp"])
-        enqueue_status(order, self.company.pk, "PLACED")
-        enqueue_status(order, self.company.pk, "PLACED")
-        delivery = WhatsAppDelivery.objects.get(configuration=config)
-        reply = Mock(ok=True)
-        reply.json.return_value = {"messages": [{"id": "example-message"}]}
-        with override_settings(WHATSAPP_SENDERS={"123": {"brand_id": self.company.pk, "token": "example-token"}}):
-            with patch("apps.notification.whatsapp.requests.post", return_value=reply) as send:
-                deliver_whatsapp_statuses()
-                deliver_whatsapp_statuses()
-        send.assert_called_once()
-        delivery.refresh_from_db()
-        self.assertEqual(delivery.state, "ACCEPTED")
-        self.assertEqual(delivery.provider_id, "example-message")
 
     def test_migrated_item_media_requires_the_signed_url(self):
         from pathlib import Path

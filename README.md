@@ -74,12 +74,26 @@ mapping results in staging.
 5. Preserve the backup and rehearse restoration before removing tracked
    legacy database exports from the repository.
 
-To enable WhatsApp, provision the company's sender in `WHATSAPP_SENDERS`,
-set the verification and app credentials, and configure the sender and
-approved order templates in the Admin App. Select templates with one body
-parameter for the order reference. The webhook is
-`/api/notification/whatsapp/webhook/`. Start Celery worker and beat for
-delivery. Customer consent and an international phone number are required.
+## Object media storage (S3/Tigris)
+
+Set `USE_S3=True` together with `TIGRIS_BUCKET_NAME`,
+`TIGRIS_ACCESS_KEY_ID`, and `TIGRIS_SECRET_ACCESS_KEY` to store media in a
+private S3-compatible bucket. `TIGRIS_ENDPOINT_URL` defaults to
+`https://t3.storage.dev` and `TIGRIS_REGION` defaults to `auto`. Keep the
+bucket private; the API returns short-lived presigned URLs for normal media
+and signed backend links for range-protocol brands.
+
+Before cutover, copy existing local files into the bucket and verify them:
+
+```sh
+python manage.py copy_media_to_s3 --dry-run
+python manage.py copy_media_to_s3
+```
+
+The command is safe to rerun; existing objects are skipped unless
+`--overwrite` is passed. Orphan cleanup works with both local and object
+storage, but the scheduled task is disabled by default when `USE_S3=True` until
+you set `MEDIA_ORPHAN_CLEANUP_ENABLED=True`.
 
 A real PostgreSQL instance is required for testing production migrations
 and concurrent reservation and subscription writes.

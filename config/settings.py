@@ -10,10 +10,10 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
-from datetime import timedelta
-from ipaddress import ip_network
 import json
 import os
+from datetime import timedelta
+from ipaddress import ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -35,7 +35,9 @@ DEBUG = config("DEBUG", cast=bool)
 TALLY_OUTBOUND_WRITES_ENABLED = config(
     "TALLY_OUTBOUND_WRITES_ENABLED", default=False, cast=bool
 )
-TALLY_SCHEDULE_INTERVALS = config("TALLY_SCHEDULE_INTERVALS", default="{}", cast=json.loads)
+TALLY_SCHEDULE_INTERVALS = config(
+    "TALLY_SCHEDULE_INTERVALS", default="{}", cast=json.loads
+)
 TALLY_TEST_IMPORT_ENABLED = config(
     "TALLY_TEST_IMPORT_ENABLED", default=False, cast=bool
 )
@@ -48,8 +50,12 @@ TALLY_INVOICE_WRITES_ENABLED = config(
 TALLY_RULE_ENGINE_ENABLED = config(
     "TALLY_RULE_ENGINE_ENABLED", default=False, cast=bool
 )
-TALLY_REPORT_CONCURRENCY = max(0, config("TALLY_REPORT_CONCURRENCY", default=0, cast=int))
-TALLY_REPORT_SHARE_INFLIGHT = config("TALLY_REPORT_SHARE_INFLIGHT", default=False, cast=bool)
+TALLY_REPORT_CONCURRENCY = max(
+    0, config("TALLY_REPORT_CONCURRENCY", default=0, cast=int)
+)
+TALLY_REPORT_SHARE_INFLIGHT = config(
+    "TALLY_REPORT_SHARE_INFLIGHT", default=False, cast=bool
+)
 TALLY_OPTIONAL_VOUCHER_ENABLED = config(
     "TALLY_OPTIONAL_VOUCHER_ENABLED", default=False, cast=bool
 )
@@ -175,14 +181,30 @@ DATABASES = {
     }
 }
 
-TALLY_DURABLE_ONBOARDING_ENABLED = config("TALLY_DURABLE_ONBOARDING_ENABLED", default=False, cast=bool)
-TALLY_SYNTHETIC_ONBOARDING = config("TALLY_SYNTHETIC_ONBOARDING", default="{}", cast=json.loads)
-TALLY_FINANCIAL_REFERENCE_DIRECTORY = config("TALLY_FINANCIAL_REFERENCE_DIRECTORY", default="")
-TALLY_QUALIFIED_FINANCIAL_VERIFIERS = config("TALLY_QUALIFIED_FINANCIAL_VERIFIERS", default="[]", cast=json.loads)
-TALLY_SYNTHETIC_SUPPLIER_REFERENCE = config("TALLY_SYNTHETIC_SUPPLIER_REFERENCE", default="{}", cast=json.loads)
-TALLY_SYNTHETIC_MASTER_REFERENCE = config("TALLY_SYNTHETIC_MASTER_REFERENCE", default="{}", cast=json.loads)
-TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS = config("TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS", default="{}", cast=json.loads)
-TALLY_CUSTOMER_CENSUS_QUALIFICATIONS = config("TALLY_CUSTOMER_CENSUS_QUALIFICATIONS", default="{}", cast=json.loads)
+TALLY_DURABLE_ONBOARDING_ENABLED = config(
+    "TALLY_DURABLE_ONBOARDING_ENABLED", default=False, cast=bool
+)
+TALLY_SYNTHETIC_ONBOARDING = config(
+    "TALLY_SYNTHETIC_ONBOARDING", default="{}", cast=json.loads
+)
+TALLY_FINANCIAL_REFERENCE_DIRECTORY = config(
+    "TALLY_FINANCIAL_REFERENCE_DIRECTORY", default=""
+)
+TALLY_QUALIFIED_FINANCIAL_VERIFIERS = config(
+    "TALLY_QUALIFIED_FINANCIAL_VERIFIERS", default="[]", cast=json.loads
+)
+TALLY_SYNTHETIC_SUPPLIER_REFERENCE = config(
+    "TALLY_SYNTHETIC_SUPPLIER_REFERENCE", default="{}", cast=json.loads
+)
+TALLY_SYNTHETIC_MASTER_REFERENCE = config(
+    "TALLY_SYNTHETIC_MASTER_REFERENCE", default="{}", cast=json.loads
+)
+TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS = config(
+    "TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS", default="{}", cast=json.loads
+)
+TALLY_CUSTOMER_CENSUS_QUALIFICATIONS = config(
+    "TALLY_CUSTOMER_CENSUS_QUALIFICATIONS", default="{}", cast=json.loads
+)
 if TALLY_DURABLE_ONBOARDING_ENABLED:
     TALLY_DISCOVERY_PAIRING_ENABLED = True
     if config("TALLY_AUTHORITY_DB_USER", default=""):
@@ -207,7 +229,9 @@ CELERY_TASK_SERIALIZER = "json"
 # dispatch is skipped (best-effort) without affecting existing web push.
 FIREBASE_CREDENTIALS = config("FIREBASE_CREDENTIALS", default="") or None
 FIREBASE_AUTH_ENABLED = config("FIREBASE_AUTH_ENABLED", default=False, cast=bool)
-FIREBASE_ENROLLMENT_ENABLED = config("FIREBASE_ENROLLMENT_ENABLED", default=False, cast=bool)
+FIREBASE_ENROLLMENT_ENABLED = config(
+    "FIREBASE_ENROLLMENT_ENABLED", default=False, cast=bool
+)
 FIREBASE_PROJECT_ID = config("FIREBASE_PROJECT_ID", default="").strip()
 FIREBASE_AUTH_API_KEY = config("FIREBASE_AUTH_API_KEY", default="").strip()
 FIREBASE_AUTH_CREDENTIALS = config("FIREBASE_AUTH_CREDENTIALS", default="").strip()
@@ -218,18 +242,31 @@ AUTH_PLATFORM_LOGIN_URL = config("AUTH_PLATFORM_LOGIN_URL", default="").strip()
 AUTH_ANDROID_APP_LINKS = config("AUTH_ANDROID_APP_LINKS", default="{}", cast=json.loads)
 AUTH_IOS_AGENT_APP_ID = config("AUTH_IOS_AGENT_APP_ID", default="").strip()
 AUTH_RECOVERY_PROXY_NETWORKS = tuple(
-    value.strip() for value in config("AUTH_RECOVERY_PROXY_NETWORKS", default="").split(",") if value.strip()
+    value.strip()
+    for value in config("AUTH_RECOVERY_PROXY_NETWORKS", default="").split(",")
+    if value.strip()
 )
-AUTH_RECOVERY_RESEND_SECONDS = config("AUTH_RECOVERY_RESEND_SECONDS", default=60, cast=int)
+AUTH_RECOVERY_RESEND_SECONDS = config(
+    "AUTH_RECOVERY_RESEND_SECONDS", default=60, cast=int
+)
 AUTH_RECOVERY_REDIS_URL = config("AUTH_RECOVERY_REDIS_URL", default=CELERY_BROKER_URL)
 
 
 def auth_https_url(value, *, origin=False):
     url = urlsplit(value)
-    local_http = (DEBUG or LOOPBACK_ONLY) and url.scheme == "http" and url.hostname in loopback_hosts
+    local_http = (
+        (DEBUG or LOOPBACK_ONLY)
+        and url.scheme == "http"
+        and url.hostname in loopback_hosts
+    )
     return bool(
-        url.hostname and (url.scheme == "https" or local_http) and url.username is None
-        and url.password is None and not url.query and not url.fragment and (not origin or not url.path)
+        url.hostname
+        and (url.scheme == "https" or local_http)
+        and url.username is None
+        and url.password is None
+        and not url.query
+        and not url.fragment
+        and (not origin or not url.path)
         and not any(character in value for character in ("\\", "\n", "\r", "\t"))
     )
 
@@ -237,24 +274,44 @@ def auth_https_url(value, *, origin=False):
 if AUTH_PUBLIC_ORIGIN and not auth_https_url(AUTH_PUBLIC_ORIGIN, origin=True):
     raise ImproperlyConfigured("AUTH_PUBLIC_ORIGIN must be a fixed HTTPS origin.")
 if AUTH_PLATFORM_LOGIN_URL and not auth_https_url(AUTH_PLATFORM_LOGIN_URL):
-    raise ImproperlyConfigured("AUTH_PLATFORM_LOGIN_URL must be a fixed HTTPS login URL.")
-if not isinstance(AUTH_ANDROID_APP_LINKS, dict) or not 1 <= AUTH_RECOVERY_RESEND_SECONDS <= 86400:
-    raise ImproperlyConfigured("Configure valid Android app links and a positive recovery cooldown.")
+    raise ImproperlyConfigured(
+        "AUTH_PLATFORM_LOGIN_URL must be a fixed HTTPS login URL."
+    )
+if (
+    not isinstance(AUTH_ANDROID_APP_LINKS, dict)
+    or not 1 <= AUTH_RECOVERY_RESEND_SECONDS <= 86400
+):
+    raise ImproperlyConfigured(
+        "Configure valid Android app links and a positive recovery cooldown."
+    )
 try:
     for network in AUTH_RECOVERY_PROXY_NETWORKS:
         ip_network(network)
 except ValueError:
-    raise ImproperlyConfigured("AUTH_RECOVERY_PROXY_NETWORKS requires valid CIDR networks.") from None
+    raise ImproperlyConfigured(
+        "AUTH_RECOVERY_PROXY_NETWORKS requires valid CIDR networks."
+    ) from None
 if FIREBASE_AUTH_EMULATOR_HOST:
     emulator = urlsplit(f"http://{FIREBASE_AUTH_EMULATOR_HOST}")
     if (
-        not LOOPBACK_ONLY or emulator.hostname not in {"localhost", "127.0.0.1", "::1"}
-        or not emulator.port or emulator.username or emulator.path or emulator.query or emulator.fragment
+        not LOOPBACK_ONLY
+        or emulator.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or not emulator.port
+        or emulator.username
+        or emulator.path
+        or emulator.query
+        or emulator.fragment
         or os.environ.get("FIREBASE_AUTH_EMULATOR_HOST") != FIREBASE_AUTH_EMULATOR_HOST
     ):
-        raise ImproperlyConfigured("Export FIREBASE_AUTH_EMULATOR_HOST as a loopback host:port for a local backend.")
-if FIREBASE_AUTH_ENABLED and not (FIREBASE_PROJECT_ID and FIREBASE_AUTH_API_KEY and AUTH_PUBLIC_ORIGIN):
-    raise ImproperlyConfigured("Firebase Auth requires a project ID, API key, and public recovery origin.")
+        raise ImproperlyConfigured(
+            "Export FIREBASE_AUTH_EMULATOR_HOST as a loopback host:port for a local backend."
+        )
+if FIREBASE_AUTH_ENABLED and not (
+    FIREBASE_PROJECT_ID and FIREBASE_AUTH_API_KEY and AUTH_PUBLIC_ORIGIN
+):
+    raise ImproperlyConfigured(
+        "Firebase Auth requires a project ID, API key, and public recovery origin."
+    )
 if FIREBASE_ENROLLMENT_ENABLED and not FIREBASE_AUTH_ENABLED:
     raise ImproperlyConfigured("Enable Firebase Auth before enabling enrollment.")
 
@@ -262,14 +319,11 @@ TALLY_SYNTHETIC_INCIDENTS_ENABLED = False
 TALLY_SYNTHETIC_INCIDENT_ALERT_REASONS = ()
 TALLY_SYNTHETIC_INCIDENT_NOTICE_POLICIES = {}
 
-WHATSAPP_API_VERSION = config("WHATSAPP_API_VERSION", default="v27.0")
-WHATSAPP_VERIFY_TOKEN = config("WHATSAPP_VERIFY_TOKEN", default="")
-WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
-WHATSAPP_SENDERS = config("WHATSAPP_SENDERS", default="{}", cast=json.loads)
-
 CELERY_BEAT_SCHEDULE = {
-    "recover-account-delivery": {"task": "apps.accounts.tasks.process_account_recovery", "schedule": 15.0},
-    "whatsapp-delivery": {"task": "apps.notification.whatsapp.deliver_whatsapp_statuses", "schedule": 30.0},
+    "recover-account-delivery": {
+        "task": "apps.accounts.tasks.process_account_recovery",
+        "schedule": 15.0,
+    },
     "recover-tally-incidents": {
         "task": "apps.tally.tasks.recover_diagnostic_incidents",
         "schedule": 60,
@@ -386,24 +440,120 @@ CORS_ALLOW_HEADERS = [
     "x-stockflow-size-protocol",
 ]
 
+# Media storage: local during development/migration, Tigris after cutover.
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+USE_S3 = config("USE_S3", default=False, cast=bool)
 
+TIGRIS_BUCKET_NAME = config("TIGRIS_BUCKET_NAME", default="").strip()
+TIGRIS_ENDPOINT_URL = (
+    config("TIGRIS_ENDPOINT_URL", default="").strip() or "https://t3.storage.dev"
+).rstrip("/")
+TIGRIS_REGION = config("TIGRIS_REGION", default="auto").strip() or "auto"
+_tigris_endpoint = urlsplit(TIGRIS_ENDPOINT_URL)
+if _tigris_endpoint.scheme not in {"http", "https"} or not _tigris_endpoint.netloc:
+    raise ImproperlyConfigured("TIGRIS_ENDPOINT_URL must be a valid HTTP(S) URL.")
+_tigris_access_key = config("TIGRIS_ACCESS_KEY_ID", default="").strip()
+_tigris_secret_key = config("TIGRIS_SECRET_ACCESS_KEY", default="").strip()
+_tigris_credentials = (TIGRIS_BUCKET_NAME, _tigris_access_key, _tigris_secret_key)
+TIGRIS_CONFIGURED = all(_tigris_credentials)
 
 STORAGES = {
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
+    # Keep collectstatic and WhiteNoise unchanged.
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
+if USE_S3 and not TIGRIS_CONFIGURED:
+    raise ImproperlyConfigured(
+        "USE_S3=True requires TIGRIS_BUCKET_NAME, TIGRIS_ACCESS_KEY_ID "
+        "and TIGRIS_SECRET_ACCESS_KEY."
+    )
+
+if TIGRIS_CONFIGURED:
+    from boto3.s3.transfer import TransferConfig
+    from botocore.config import Config as S3ClientConfig
+
+    # Private bucket: URLs are signed, short-lived bearer credentials.
+    TIGRIS_SIGNED_URL_SECONDS = config(
+        "TIGRIS_SIGNED_URL_SECONDS", default=3600, cast=int
+    )
+    TIGRIS_CACHE_SECONDS = config("TIGRIS_CACHE_SECONDS", default=0, cast=int)
+    if not 1 <= TIGRIS_SIGNED_URL_SECONDS <= 604800:
+        raise ImproperlyConfigured(
+            "TIGRIS_SIGNED_URL_SECONDS must be between 1 and 604800."
+        )
+    if not 0 <= TIGRIS_CACHE_SECONDS <= TIGRIS_SIGNED_URL_SECONDS:
+        raise ImproperlyConfigured(
+            "TIGRIS_CACHE_SECONDS must be between 0 and the signed URL lifetime."
+        )
+
+    # No browser caching by default for private, potentially tenant-sensitive media.
+    _tigris_cache_control = (
+        f"private, max-age={TIGRIS_CACHE_SECONDS}"
+        if TIGRIS_CACHE_SECONDS
+        else "private, no-store"
+    )
+
+    STORAGES["tigris"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": TIGRIS_BUCKET_NAME,
+            "access_key": _tigris_access_key,
+            "secret_key": _tigris_secret_key,
+            "endpoint_url": TIGRIS_ENDPOINT_URL,
+            "region_name": TIGRIS_REGION,
+            "verify": True,
+            "default_acl": None,  # Bucket itself must be private in Tigris.
+            "querystring_auth": True,
+            "querystring_expire": TIGRIS_SIGNED_URL_SECONDS,
+            "file_overwrite": False,
+            "location": "",  # Preserve existing DB-relative media paths.
+            "custom_domain": None,
+            "max_memory_size": 8 * 1024 * 1024,
+            "object_parameters": {"CacheControl": _tigris_cache_control},
+            "client_config": S3ClientConfig(
+                signature_version="s3v4",
+                s3={"addressing_style": "virtual"},
+                max_pool_connections=20,
+                connect_timeout=5,
+                read_timeout=60,
+                retries={"mode": "standard", "total_max_attempts": 4},
+            ),
+            "transfer_config": TransferConfig(
+                multipart_threshold=8 * 1024 * 1024,
+                multipart_chunksize=8 * 1024 * 1024,
+                max_concurrency=4,
+                use_threads=True,
+            ),
+        },
+    }
+    if USE_S3:
+        STORAGES["default"] = STORAGES["tigris"]
+
+# The existing orphan cleanup task may assume a local filesystem. Do not
+# schedule it against S3 until its implementation has been audited.
+MEDIA_ORPHAN_CLEANUP_ENABLED = config(
+    "MEDIA_ORPHAN_CLEANUP_ENABLED", default=not USE_S3, cast=bool
+)
+if not MEDIA_ORPHAN_CLEANUP_ENABLED:
+    CELERY_BEAT_SCHEDULE.pop("cleanup-orphaned-media-daily", None)
+
 CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith("https://")]
-PLATFORM_CONSOLE_ORIGIN = config("PLATFORM_CONSOLE_ORIGIN", default="").strip().rstrip("/")
-PLATFORM_CONSOLE_ORIGINS = {PLATFORM_CONSOLE_ORIGIN} if PLATFORM_CONSOLE_ORIGIN else set()
+PLATFORM_CONSOLE_ORIGIN = (
+    config("PLATFORM_CONSOLE_ORIGIN", default="").strip().rstrip("/")
+)
+PLATFORM_CONSOLE_ORIGINS = (
+    {PLATFORM_CONSOLE_ORIGIN} if PLATFORM_CONSOLE_ORIGIN else set()
+)
 if DEBUG or LOOPBACK_ONLY:
-    PLATFORM_CONSOLE_ORIGINS.update({"http://localhost:3000", "https://lable-superadmin.vercel.app"})
+    PLATFORM_CONSOLE_ORIGINS.update(
+        {"http://localhost:3000", "https://lable-superadmin.vercel.app"}
+    )
 if PLATFORM_CONSOLE_ORIGIN:
     CSRF_TRUSTED_ORIGINS.append(PLATFORM_CONSOLE_ORIGIN)
 BROWSER_SESSION_ENABLED = config("BROWSER_SESSION_ENABLED", default=False, cast=bool)
@@ -457,9 +607,7 @@ if not DEBUG and not LOOPBACK_ONLY:
 GST_RATE = config("GST_RATE", default=5, cast=float)
 
 # Admin-created draft orders expire after this many minutes.
-ADMIN_DRAFT_EXPIRY_MINUTES = config(
-    "ADMIN_DRAFT_EXPIRY_MINUTES", default=30, cast=int
-)
+ADMIN_DRAFT_EXPIRY_MINUTES = config("ADMIN_DRAFT_EXPIRY_MINUTES", default=30, cast=int)
 
 # Items are considered "archived" once they have been out of stock for this
 # many days (matches the /api/items/archived/ cutoff).

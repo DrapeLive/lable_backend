@@ -84,7 +84,7 @@ def assign_plan(actor, company, plan, days=None, paid_through=None):
 class PlanSerializer(serializers.ModelSerializer):
     class Meta:
         model = SubscriptionPlan
-        fields = ("code", *LIMITS, "tally", "whatsapp", "reference_price_paise", "reference_term_days")
+        fields = ("code", *LIMITS, "tally", "reference_price_paise", "reference_term_days")
         read_only_fields = ("code",)
         extra_kwargs = {
             "reference_price_paise": {"min_value": 1, "max_value": 999_999_999_999},

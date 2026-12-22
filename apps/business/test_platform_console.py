@@ -323,12 +323,17 @@ class PaymentLedgerTests(TestCase):
 
     def test_plan_reference_price_requires_a_term_and_preserves_entitlements(self):
         url = "/api/platform/plans/gold/"
+        self.gold.tally = True
+        self.gold.save(update_fields=["tally"])
         invalid = self.client.patch(url, {"reference_price_paise": 99000}, format="json")
         self.assertEqual(invalid.status_code, 400)
-        saved = self.client.patch(url, {"reference_price_paise": 99000, "reference_term_days": 30}, format="json")
+        saved = self.client.patch(url, {
+            "reference_price_paise": 99000, "reference_term_days": 30, "whatsapp": True,
+        }, format="json")
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual(saved.data["reference_price_paise"], 99000)
-        self.assertFalse(saved.data["whatsapp"])
+        self.assertTrue(saved.data["tally"])
+        self.assertNotIn("whatsapp", saved.data)
 
 
 @skipUnlessDBFeature("has_select_for_update")

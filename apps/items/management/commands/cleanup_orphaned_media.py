@@ -1,7 +1,9 @@
 import os
+import posixpath
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -29,18 +31,32 @@ class Command(BaseCommand):
             help="Print every file checked",
         )
 
+    def _walk(self, storage, path):
+        try:
+            dirs, files = storage.listdir(path)
+        except (FileNotFoundError, NotADirectoryError, OSError):
+            return
+        for filename in sorted(files):
+            yield posixpath.join(path, filename)
+        for dirname in sorted(dirs):
+            yield from self._walk(storage, posixpath.join(path, dirname))
+
+    @staticmethod
+    def _object_size(storage, name):
+        try:
+            return storage.size(name)
+        except Exception:
+            return 0
+
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
         days_old = options["days_old"]
         verbose = options["verbose"]
+        storage = default_storage
 
-        media_root = settings.MEDIA_ROOT
-        items_dir = os.path.join(media_root, "items")
-
-        if not os.path.isdir(items_dir):
-            self.stdout.write(f"Directory not found: {items_dir}")
+        if not storage.exists("items"):
+            self.stdout.write("Directory not found: items")
             return
-
 
         referenced = set(
             v.image.name
@@ -65,39 +81,34 @@ class Command(BaseCommand):
         skipped_count = 0
         total_size = 0
 
-        for dirpath, _dirnames, filenames in os.walk(items_dir):
-            for filename in filenames:
-                filepath = os.path.join(dirpath, filename)
-                relative = os.path.relpath(filepath, media_root)
+        for relative in self._walk(storage, "items"):
+            if relative in referenced:
+                if verbose:
+                    self.stdout.write(f"  [KEEP] {relative}")
+                continue
 
-                if relative in referenced:
+            if cutoff is not None:
+                modified = storage.get_modified_time(relative)
+                if modified > cutoff:
+                    skipped_count += 1
                     if verbose:
-                        self.stdout.write(f"  [KEEP] {relative}")
+                        self.stdout.write(f"  [SKIP] {relative} (too recent)")
                     continue
 
-                if cutoff is not None:
-                    mtime = os.path.getmtime(filepath)
-                    mtime_dt = timezone.datetime.fromtimestamp(mtime, tz=timezone.utc)
-                    if mtime_dt > cutoff:
-                        skipped_count += 1
-                        if verbose:
-                            self.stdout.write(f"  [SKIP] {relative} (too recent)")
-                        continue
+            size = self._object_size(storage, relative)
+            total_size += size
 
-                size = os.path.getsize(filepath)
-                total_size += size
+            if dry_run:
+                self.stdout.write(
+                    f"  [WOULD DELETE] {relative} ({self._format_size(size)})"
+                )
+            else:
+                storage.delete(relative)
+                self.stdout.write(
+                    f"  [DELETED] {relative} ({self._format_size(size)})"
+                )
 
-                if dry_run:
-                    self.stdout.write(
-                        f"  [WOULD DELETE] {relative} ({self._format_size(size)})"
-                    )
-                else:
-                    os.remove(filepath)
-                    self.stdout.write(
-                        f"  [DELETED] {relative} ({self._format_size(size)})"
-                    )
-
-                deleted_count += 1
+            deleted_count += 1
 
         summary = (
             f"\nSummary: {deleted_count} file(s) deleted"
@@ -108,18 +119,20 @@ class Command(BaseCommand):
         if dry_run:
             summary = summary.replace("deleted", "would delete")
 
-        # Remove empty directories
-        for dirpath, dirnames, filenames in os.walk(items_dir, topdown=False):
-            if dirpath == items_dir:
-                continue  # don't remove the root items/ folder
-            if not os.listdir(dirpath):
-                if dry_run:
-                    self.stdout.write(f"  [WOULD DELETE FOLDER] {os.path.relpath(dirpath, media_root)}")
-                else:
-                    os.rmdir(dirpath)
-                    self.stdout.write(f"  [DELETED FOLDER] {os.path.relpath(dirpath, media_root)}")
+        if isinstance(storage, FileSystemStorage):
+            self._prune_local_folders()
 
         self.stdout.write(summary)
+
+    def _prune_local_folders(self):
+        items_dir = os.path.join(settings.MEDIA_ROOT, "items")
+        if not os.path.isdir(items_dir):
+            return
+        for dirpath, _dirnames, filenames in os.walk(items_dir, topdown=False):
+            if dirpath == items_dir:
+                continue
+            if not os.listdir(dirpath):
+                os.rmdir(dirpath)
 
     @staticmethod
     def _format_size(bytes_val):

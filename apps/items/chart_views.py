@@ -1,11 +1,13 @@
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from rest_framework import serializers
+from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsAdmin, IsAgentOrAdmin
+from apps.business.models import Brand
 
 from .models import ItemType, SizeRange
 from .services import touch_catalog
@@ -56,6 +58,8 @@ def chart_payload(item_type, *, include_members=False):
 
 
 class ItemTypeView(APIView):
+    http_method_names = ["get", "post", "head", "options"]
+
     def get_permissions(self):
         if self.request.method == "GET" and self.request.query_params.get("configure") != "1":
             return [IsAgentOrAdmin()]
@@ -84,8 +88,6 @@ class ItemTypeView(APIView):
     def save_chart(self, request, item_type_id=None):
         queryset = self.tenant_types(request)
         # Serialize chart creation and updates within the same company.
-        from apps.business.models import Brand
-
         Brand.objects.select_for_update().get(pk=request.user.brand_id, is_active=True)
         serializer = ChartInput(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -102,8 +104,8 @@ class ItemTypeView(APIView):
             item_type.sizes = values["sizes"]
             item_type.save(update_fields=["name", "sizes"])
         else:
-            if queryset.filter(code=values["code"]).exists():
-                raise serializers.ValidationError({"code": "This item type code is already in use."})
+            if ItemType.objects.filter(brand_id=request.user.brand_id, code=values["code"]).exists():
+                raise serializers.ValidationError({"code": "Choose a code that has never been used by this company."})
             item_type = ItemType.objects.create(brand_id=request.user.brand_id, **values)
 
         existing = {(row.use, row.label): row for row in ranges_for_type(item_type)}
@@ -123,3 +125,45 @@ class ItemTypeView(APIView):
         for item in item_type.item_set.only("pk", "brand_id"):
             touch_catalog(item)
         return Response(chart_payload(item_type, include_members=True), status=200 if item_type_id else 201)
+
+
+class ItemTypeDetailView(ItemTypeView):
+    http_method_names = ["get", "put", "delete", "head", "options"]
+
+    @transaction.atomic
+    def delete(self, request, item_type_id):
+        from apps.tally.models import TallyMappingRule, TallyStockMasterConfiguration
+
+        queryset = self.tenant_types(request)
+        company = get_object_or_404(
+            Brand.objects.select_for_update(no_key=True), pk=request.user.brand_id, is_active=True,
+        )
+        chart = get_object_or_404(queryset.select_for_update(), pk=item_type_id)
+        if chart.item_set.filter(is_deleted=False).exists():
+            detail = "This size chart is used by products, including archived products."
+        elif chart.categories.exists():
+            detail = "Change or clear this default size chart in Item Categories before deleting it."
+        else:
+            # Accounting rows store the chart ID as a textual key.
+            key_pattern = rf"^size-chart:0*{chart.pk}$"
+            stock_mapping = TallyStockMasterConfiguration.objects.filter(
+                company=company, is_active=True, category__regex=key_pattern,
+            ).exists()
+            invoice_rule = TallyMappingRule.objects.filter(
+                company=company, is_active=True,
+            ).filter(
+                Q(category_filter__regex=key_pattern)
+                | Q(match_condition__category__regex=key_pattern)
+                | Q(match_condition__item_category__regex=key_pattern)
+            ).exists()
+            if not stock_mapping and not invoice_rule:
+                # Keep the chart and its ranges for deleted products and order history.
+                chart.is_active = False
+                chart.save(update_fields=["is_active"])
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            detail = "Remove this size chart from active Tally stock mappings or invoice rules before deleting it."
+
+        return Response(
+            {"code": "size_chart_in_use", "detail": detail},
+            status=status.HTTP_409_CONFLICT,
+        )

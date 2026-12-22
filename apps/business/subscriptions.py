@@ -115,5 +115,5 @@ def subscription_details(brand_id):
         "ends_at": subscription.ends_at if subscription else None,
         "limits": {resource: getattr(plan, resource) if plan else None for resource in LIMITS},
         "usage": {resource: resource_usage(brand_id, resource) for resource in LIMITS},
-        "features": {feature: bool(plan and getattr(plan, feature)) for feature in ("tally", "whatsapp")},
+        "features": {"tally": bool(plan and plan.tally)},
     }
