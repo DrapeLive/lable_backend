@@ -33,7 +33,14 @@ def variant_ranges(variant, *, ranges=None, boost=None):
     }
     result = {"item_creation_sizes": [], "order_creation_sizes": []}
     for size_range in ranges:
-        if size_range.members and all(member in quantities for member in size_range.members):
+        if not size_range.members:
+            continue
+        if size_range.use == SizeRange.Use.ORDER:
+            quantity = min(quantities.get(member, 0) for member in size_range.members)
+            result[f"{size_range.use}_creation_sizes"].append(
+                range_data(size_range, quantity)
+            )
+        elif all(member in quantities for member in size_range.members):
             result[f"{size_range.use}_creation_sizes"].append(
                 range_data(size_range, min(quantities[member] for member in size_range.members))
             )

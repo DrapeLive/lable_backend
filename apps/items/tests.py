@@ -1792,3 +1792,24 @@ class ItemCreateMultipartAPITests(TestCase):
         line = order.items.get()
         self.assertEqual(line.variant_id, variant_id)
         self.assertEqual(line.size_range_id, order_range["id"])
+
+    def test_by_qr_returns_configured_order_ranges_with_missing_member_stock_as_zero(self):
+        item = Item.objects.create(
+            name="Sparse stock item",
+            price="299.00",
+            type="kids",
+            brand=self.brand,
+            item_type=self.chart,
+        )
+        variant = ItemVariant.objects.create(item=item)
+        ItemVariantSize.objects.create(item_variant=variant, size="20", stock=5)
+
+        response = self.client.get(
+            "/api/items/by-qr/", {"qr_code": str(variant.qr_code)}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        ranges = response.data["variants"][0]["order_creation_sizes"]
+        self.assertEqual(len(ranges), 1)
+        self.assertEqual(ranges[0]["size"], "20-36")
+        self.assertEqual(ranges[0]["quantity"], 0)
