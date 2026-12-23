@@ -7,7 +7,18 @@ from .serializers import TransportSerializer
 
 class IsAdminUser(permissions.BasePermission):
     def has_permission(self, request, view):
-        return request.user and request.user.is_staff
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_staff)
+
+
+class CanCreateTransport(permissions.BasePermission):
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_staff or user.role == "ADMIN")
+        )
 
 
 class TransportViewSet(viewsets.ModelViewSet):
@@ -15,13 +26,21 @@ class TransportViewSet(viewsets.ModelViewSet):
     serializer_class = TransportSerializer
 
     def get_permissions(self):
-        if self.request.method not in permissions.SAFE_METHODS:
-            return [IsAdminUser()]
-        return [permissions.AllowAny()]
+        if self.request.method in permissions.SAFE_METHODS:
+            return [permissions.AllowAny()]
+        if self.request.method == "POST":
+            return [CanCreateTransport()]
+        return [IsAdminUser()]
 
     def options(self, request, *args, **kwargs):
         response = super().options(request, *args, **kwargs)
-        response.data["can_manage"] = bool(IsAdminUser().has_permission(request, self))
+        user = request.user
+        response.data["can_manage"] = bool(user and user.is_staff)
+        response.data["can_create"] = bool(
+            user
+            and user.is_authenticated
+            and (user.is_staff or user.role == "ADMIN")
+        )
         response["Cache-Control"] = "private, no-store"
         return response
 

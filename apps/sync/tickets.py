@@ -4,6 +4,7 @@ from time import time
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import Token
 from apps.business.datasets import actor_context
@@ -21,6 +22,8 @@ class RealtimeTicket(Token):
 
 
 def issue_ticket(user, access=None):
+    if getattr(user, "role", None) == "SUB_ADMIN":
+        raise PermissionDenied("Realtime sync is unavailable for this account.")
     token = RealtimeTicket.for_user(user)
     token["scope"] = "ws"
     token["redemption_version"] = 1
@@ -54,7 +57,7 @@ def _resolve_ticket(raw_ticket):
         .filter(pk=user_id, is_active=True, brand_id=token.get("brand_id"))
         .first()
     )
-    if user is None or token.get("workspace") != (actor_context(user).event_scope or "closed"):
+    if user is None or user.role == "SUB_ADMIN" or token.get("workspace") != (actor_context(user).event_scope or "closed"):
         return None
     try:
         if not credential_is_current(user, token):

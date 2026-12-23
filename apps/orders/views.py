@@ -30,6 +30,7 @@ from apps.accounts.permissions import (
     admin_business,
     check_admin_pin,
 )
+from apps.accounts.staff_access import StaffAccessMixin
 from apps.tally.permissions import admin_company
 from apps.tally.operating_scope import operational_connections
 from apps.tally.customer_workflow import authorized_customers, company_customers, validate_customer_access
@@ -685,8 +686,9 @@ def _schedule_placed_order_notification(order, placed_by, notice, admin_ids):
         )
 
 
-class PlaceOrderView(OrderCommercialWriteMixin, APIView):
+class PlaceOrderView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
+    staff_access_rules = {"POST": ["orders.create", "orders.edit"]}
 
     @extend_schema(
         summary="Place a DRAFT order",
@@ -788,10 +790,11 @@ def _agent_draft_guard(user, order, rejected=False):
     return None
 
 
-class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
+class AdminDraftAcceptView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     """Accept an abandoned agent DRAFT with admin PIN confirmation."""
 
     permission_classes = [IsCompanyOperator | IsSuperuser]
+    staff_access_rules = {"POST": ["orders.edit"]}
 
     @extend_schema(
         summary="Accept an abandoned agent DRAFT order",
@@ -839,10 +842,11 @@ class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
         return response
 
 
-class AdminDraftRejectView(OrderCommercialWriteMixin, APIView):
+class AdminDraftRejectView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     """Discard an abandoned agent DRAFT. Admin PIN required (superusers skip)."""
 
     permission_classes = [IsCompanyOperator | IsSuperuser]
+    staff_access_rules = {"POST": ["orders.edit"]}
 
     @extend_schema(
         summary="Reject an abandoned agent DRAFT order",
@@ -948,8 +952,9 @@ def _deduct_stock_for_item(order_item):
     adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
 
 
-class StartEditView(OrderCommercialWriteMixin, APIView):
+class StartEditView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
+    staff_access_rules = {"POST": ["orders.edit"]}
 
     @extend_schema(
         summary="Start editing a PENDING or PACKED order",
@@ -1006,8 +1011,9 @@ class StartEditView(OrderCommercialWriteMixin, APIView):
             )
 
 
-class SaveEditView(OrderCommercialWriteMixin, APIView):
+class SaveEditView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
+    staff_access_rules = {"POST": ["orders.edit"]}
 
     @extend_schema(
         summary="Save edits made to a PENDING/PACKED order",
@@ -1169,11 +1175,30 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
         )
 
 
-class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
+class OrderViewSet(StaffAccessMixin, OrderCommercialWriteMixin, ModelViewSet):
     serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = OrderPagination
     concurrent_order_actions = ("create",)
+    staff_access_rules = {
+        "list": ["orders.view"],
+        "retrieve": ["orders.view"],
+        "create": ["orders.create"],
+        "update": ["orders.edit"],
+        "partial_update": ["orders.edit"],
+        "destroy": ["orders.delete"],
+        "submit_local_draft": ["orders.create", "orders.edit"],
+        "dispatch_sales_ledgers": [],
+        "verify_tally_invoice_setup": [],
+        "prepare_dispatch_invoice": [],
+        "dispatch_order": ["orders.edit"],
+        "cancel_edit": ["orders.edit"],
+        "my_viewed_ids": ["orders.view"],
+        "mark_viewed": ["orders.view"],
+        "order_ids": ["orders.view"],
+        "get_archived": ["orders.view"],
+        "admin_drafts": ["orders.view"],
+    }
 
     def get_queryset(self):
 
@@ -1495,7 +1520,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         from apps.tally.scheduling import WorkBlocked
         from apps.tally.sales_rules import order_selection
 
-        if request.user.role not in OPERATOR_ROLES:
+        if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can prepare an invoice for a shipment.")
         preview_only = request.method in ("GET", "HEAD")
         if preview_only:
@@ -2206,9 +2231,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         return Response(serializer.data)
 
 
-class AddOrderItemView(OrderCommercialWriteMixin, APIView):
+class AddOrderItemView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
     concurrent_order_actions = ("POST",)
+    staff_access_rules = {"POST": ["orders.create", "orders.edit"]}
 
     @extend_schema(
         summary="Add an item to a DRAFT/EDITING/PENDING order",
@@ -2374,8 +2400,9 @@ def delete_order_line(user, order_id, item_id):
     return None
 
 
-class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
+class DeleteOrderItemView(StaffAccessMixin, OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {"DELETE": ["orders.edit"]}
 
     @transaction.atomic
     def delete(self, request, order_id, item_id):
@@ -2383,8 +2410,9 @@ class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
         return error if error is not None else Response({"message": "Item Deleted Successfully"})
 
 
-class InvoiceView(APIView):
+class InvoiceView(StaffAccessMixin, APIView):
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {"GET": ["orders.view"]}
 
     @extend_schema(
         summary="Get the invoice for an order",
@@ -2408,8 +2436,9 @@ class InvoiceView(APIView):
         return Response(serializer.data)
 
 
-class DispatchInvoiceView(CommercialWriteMixin, APIView):
+class DispatchInvoiceView(StaffAccessMixin, CommercialWriteMixin, APIView):
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {"GET": ["orders.view"], "POST": []}
 
     def commercial_brand(self, request):
         return admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
@@ -2458,7 +2487,7 @@ class DispatchInvoiceView(CommercialWriteMixin, APIView):
             id=invoice_id,
         )
         self._check_access(request, invoice)
-        if request.user.role not in OPERATOR_ROLES:
+        if request.user.role != "ADMIN":
             return Response({"error": "Admin authorization is required."}, status=403)
         if invoice.dispatch_order.status != "DISPATCHED":
             return Response({"error": "Only finalized dispatches can be approved."}, status=400)
@@ -2479,8 +2508,9 @@ class DispatchInvoiceView(CommercialWriteMixin, APIView):
         return Response(DispatchInvoiceSerializer(approved).data)
 
 
-class OrderLogsView(APIView):
+class OrderLogsView(StaffAccessMixin, APIView):
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {"GET": ["orders.view"]}
 
     @extend_schema(
         summary="Get the audit log for an order",
@@ -2517,10 +2547,19 @@ class OrderLogsView(APIView):
         return Response(result)
 
 
-class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
+class OrderItemViewSet(StaffAccessMixin, OrderCommercialWriteMixin, ModelViewSet):
     queryset = OrderItem.objects.all()
     serializer_class = OrderItemSerializer
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {
+        "list": ["orders.view"],
+        "retrieve": ["orders.view"],
+        "create": ["orders.edit", "orders.create"],
+        "update": ["orders.edit"],
+        "partial_update": ["orders.edit"],
+        "destroy": ["orders.edit"],
+        "unpacked": ["orders.view", "orders.edit"],
+    }
 
     def get_queryset(self):
 

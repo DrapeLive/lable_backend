@@ -5,6 +5,8 @@ from rest_framework import serializers
 
 from apps.items.media import variant_media_url
 from apps.accounts.models import User
+from apps.accounts.permissions import admin_business
+from apps.accounts.staff_access import can as staff_can
 from apps.items.models import Item, ItemVariant
 from apps.items.size_charts import variant_ranges
 
@@ -152,6 +154,13 @@ class AgentSerializer(serializers.ModelSerializer):
         return value
 
     def get_total_customers(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            getattr(user, "role", None) == "SUB_ADMIN"
+            and not staff_can(user, "customers", "view")
+        ):
+            return 0
         from apps.business.datasets import operating_context
         from apps.tally.customer_workflow import company_customers
 
@@ -160,12 +169,21 @@ class AgentSerializer(serializers.ModelSerializer):
 
     def get_assigned_items(self, obj):
         request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            getattr(user, "role", None) == "SUB_ADMIN"
+            and not staff_can(user, "stock", "view")
+        ):
+            return []
         qs = (
             obj.assigned_items.select_related("variant__item__item_type")
             .prefetch_related("variant__sizes")
             .filter(variant__item__is_deleted=False, variant__item__brand_id=obj.user.brand_id)
             .order_by("-created_at")
         )
+        business = admin_business(user)
+        if business:
+            qs = qs.filter(variant__item__type=business)
         item_groups = defaultdict(list)
         for ai in qs:
             item_groups[ai.variant.item_id].append(ai)

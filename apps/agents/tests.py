@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -12,6 +13,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.agents.models import Agent, AgentItem
+from apps.agents.serializers import AgentSerializer
 from apps.business.models import Brand, CompanySubscription, SubscriptionPlan
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
@@ -290,26 +292,72 @@ class AgentItemAssignmentQRFlowTests(TestCase):
         assign = self._assign(
             self.kids_admin, self.agent.id, [self.gents_variant.id]
         )
-        self.assertEqual(assign.status_code, status.HTTP_200_OK)
+        self.assertEqual(assign.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(
             AgentItem.objects.filter(
                 agent=self.agent, variant=self.gents_variant
             ).exists()
         )
 
-    def test_cross_business_admin_assigns_own_variant_only(self):
+    def test_cross_business_assignment_rejects_the_whole_request(self):
+        self._assign(self.kids_admin, self.agent.id, [self.kids_variant.id])
         assign = self._assign(
             self.kids_admin,
             self.agent.id,
             [self.kids_variant.id, self.gents_variant.id],
         )
-        self.assertEqual(assign.status_code, status.HTTP_200_OK)
+        self.assertEqual(assign.status_code, status.HTTP_400_BAD_REQUEST)
         assigned = set(
             AgentItem.objects.filter(agent=self.agent).values_list(
                 "variant_id", flat=True
             )
         )
         self.assertEqual(assigned, {self.kids_variant.id})
+
+    def test_invalid_assignment_payload_does_not_remove_existing_items(self):
+        self._assign(self.gents_admin, self.agent.id, [self.gents_variant.id])
+        path = f"/api/agents/{self.agent.id}/items/"
+        self.client.credentials(**get_auth_header(self.gents_admin))
+
+        for payload in (
+            {},
+            {"variant_ids": [self.gents_variant.id, {"invalid": "id"}]},
+            {"variant_ids": [self.gents_variant.id, True]},
+            {"variant_ids": [self.gents_variant.id, 999999]},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post(path, payload, format="json")
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST,
+                )
+                self.assertTrue(
+                    AgentItem.objects.filter(
+                        agent=self.agent, variant=self.gents_variant
+                    ).exists()
+                )
+
+        clear = self.client.post(path, {"variant_ids": []}, format="json")
+        self.assertEqual(clear.status_code, status.HTTP_200_OK)
+        self.assertFalse(
+            AgentItem.objects.filter(
+                agent=self.agent, variant=self.gents_variant
+            ).exists()
+        )
+
+    def test_agent_profile_only_returns_assignments_for_admin_business(self):
+        self._assign(self.gents_admin, self.agent.id, [self.gents_variant.id])
+        self._assign(self.kids_admin, self.agent.id, [self.kids_variant.id])
+
+        serializer = AgentSerializer(
+            context={"request": SimpleNamespace(user=self.gents_admin)}
+        )
+        assigned = serializer.get_assigned_items(self.agent)
+        visible_variant_ids = {
+            variant["id"]
+            for item in assigned
+            for variant in item["variants"]
+        }
+        self.assertEqual(visible_variant_ids, {self.gents_variant.id})
 
     def test_invalid_random_qr_returns_error(self):
         resp = self._scan(self.gents_admin, "not-a-real-qr-code")

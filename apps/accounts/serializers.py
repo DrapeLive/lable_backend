@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from .models import User
+from .staff_access import permissions_for
 
 
 class LoginRequestSerializer(serializers.Serializer):
@@ -38,6 +39,8 @@ class LoginResponseSerializer(serializers.Serializer):
     email = serializers.EmailField(required=False, allow_blank=True)
     business = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     brand_id = serializers.IntegerField(required=False, allow_null=True)
+    display_name = serializers.CharField(required=False, allow_blank=True)
+    permissions = serializers.DictField()
     is_superuser = serializers.BooleanField()
 
 
@@ -46,9 +49,15 @@ class VerifyPinRequestSerializer(serializers.Serializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    permissions = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ('id', 'username', 'email', 'role', 'business', 'brand_id', 'is_superuser', 'display_name')
+        fields = ('id', 'username', 'email', 'role', 'business', 'brand_id',
+                  'is_superuser', 'display_name', 'permissions')
+
+    def get_permissions(self, user):
+        return permissions_for(user)
 
 
 class UserCreateSerializer(serializers.ModelSerializer):

@@ -5,6 +5,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from unittest import mock
 
+from apps.accounts.identity import credential_claims
 from apps.agents.models import Agent
 from apps.business.models import Brand
 from apps.customers.models import Customer
@@ -17,6 +18,7 @@ LIST_URL = "/api/customers/"
 
 def get_auth_header(user):
     refresh = RefreshToken.for_user(user)
+    refresh.payload.update(credential_claims(user))
     return {"HTTP_AUTHORIZATION": f"Bearer {refresh.access_token}"}
 
 

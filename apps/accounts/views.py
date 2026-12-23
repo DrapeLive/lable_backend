@@ -15,6 +15,7 @@ from .authentication import (
 )
 from .identity import credential_claims, verify_existing_password
 from .permissions import check_admin_pin
+from .staff_access import permissions_for
 from .serializers import (
     LoginRequestSerializer,
     LoginResponseSerializer,
@@ -84,6 +85,8 @@ class LoginView(APIView):
                 "email": user.email,
                 "business": user.business or None,
                 "brand_id": user.brand_id,
+                "display_name": user.display_name,
+                "permissions": permissions_for(user),
                 "is_superuser": user.is_superuser,
             },
             status=status.HTTP_200_OK,

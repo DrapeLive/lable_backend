@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
 from rest_framework import serializers, status
@@ -13,7 +14,10 @@ from apps.accounts.permissions import (
     IsAdminOrSelfAgent,
     admin_business,
     check_admin_pin,
+    operator_company,
 )
+from apps.accounts.staff_access import StaffAccessMixin, enforce_staff_access
+from apps.accounts.staff_access import can as staff_can
 from apps.items.models import ItemVariant
 from apps.notification.utils import notify_user_safely
 from apps.orders.models import Order
@@ -28,10 +32,23 @@ from .models import Agent, AgentItem
 from .serializers import AgentItemListSerializer, AgentSerializer, InactiveAgentSerializer
 
 
+def _require_catalog_access(request, *, write):
+    user = request.user
+    if user.role != "SUB_ADMIN":
+        return
+    enforce_staff_access(request, ["agents.edit" if write else "agents.view"])
+    if not staff_can(user, "stock", "edit" if write else "view"):
+        from apps.accounts.staff_access import StaffPermissionDenied
+
+        action = "edit" if write else "view"
+        raise StaffPermissionDenied(f"Stock {action} access is required to manage item assignments.")
+
+
 def _catalog_agent(request, agent_id, *, write=False):
     user = request.user
-    if user.role == "ADMIN":
-        queryset = Agent.objects.filter(user__brand=admin_company(request))
+    _require_catalog_access(request, write=write)
+    if user.role in ("ADMIN", "SUB_ADMIN"):
+        queryset = Agent.objects.filter(user__brand=operator_company(request))
     elif not write and user.role == "AGENT" and user.brand_id:
         queryset = Agent.objects.filter(user=user)
     else:
@@ -45,12 +62,25 @@ def _catalog_assignments(agent, user):
     return queryset.filter(variant__item__type=business) if business else queryset
 
 
-class AgentViewSet(CommercialWriteMixin, ModelViewSet):
+class AgentViewSet(StaffAccessMixin, CommercialWriteMixin, ModelViewSet):
     serializer_class = AgentSerializer
     permission_classes = [IsAdminOrSelfAgent]
+    staff_access_rules = {
+        "list": ["agents.view"],
+        "retrieve": ["agents.view"],
+        "create": ["agents.create"],
+        "update": ["agents.edit"],
+        "partial_update": ["agents.edit"],
+        "destroy": ["agents.delete"],
+        "activation": ["agents.delete"],
+        "delete_info": ["agents.delete"],
+        "inactive": ["agents.view", "agents.delete"],
+        "lookup": ["agents.view", "customers.view", "customers.create", "customers.edit",
+                   "orders.view", "orders.create", "orders.edit"],
+    }
 
     def commercial_brand(self, request):
-        return admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
+        return operator_company(request).pk if request.user.role in ("ADMIN", "SUB_ADMIN") else request.user.brand_id
 
     def commercial_write(self, request):
         return self.action in ("destroy", "activation")
@@ -58,22 +88,56 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
     def get_queryset(self):
         user = self.request.user
 
-        if user.role == "SUB_ADMIN" and self.request.method == "GET":
-            return Agent.objects.filter(user__brand_id=user.brand_id, is_active=True, user__is_active=True).order_by("-id")
+        if user.role == "SUB_ADMIN":
+            queryset = Agent.objects.filter(user__brand_id=operator_company(self.request).pk)
+            if self.action in ("inactive",):
+                return queryset.exclude(is_active=True, user__is_active=True).select_related("user").order_by("-deactivated_at", "-pk")
+            if self.action in ("destroy", "activation", "retrieve", "delete_info", "update", "partial_update"):
+                return queryset.select_related("user").order_by("-id")
+            return queryset.filter(is_active=True, user__is_active=True).select_related("user").order_by("-id")
         if user.role == "ADMIN":
-            return Agent.objects.filter(user__brand=admin_company(self.request), is_active=True, user__is_active=True).order_by("-id")
+            return Agent.objects.filter(user__brand=operator_company(self.request), is_active=True, user__is_active=True).order_by("-id")
 
         return Agent.objects.filter(user=user, is_active=True).order_by('-id')
 
     @transaction.atomic
     def perform_create(self, serializer):
-        company = admin_company(self.request)
+        company = operator_company(self.request)
         require_capacity(company.pk, "agents")
         serializer.save(brand=company)
 
     @transaction.atomic
     def perform_update(self, serializer):
         serializer.save()
+
+    @action(detail=False, methods=["get"], url_path="lookup")
+    def lookup(self, request):
+        """Minimal active-agent choices for customer and order forms."""
+        agents = (
+            Agent.objects.filter(user__brand_id=operator_company(self.request).pk,
+                                 is_active=True, user__is_active=True)
+            .select_related("user").order_by("user__display_name", "user__username")
+        )
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            agents = agents.filter(
+                Q(user__username__icontains=search)
+                | Q(user__display_name__icontains=search)
+                | Q(user__email__icontains=search)
+            )
+        return Response([
+            {
+                "id": agent.pk,
+                "contact": agent.contact,
+                "user": {
+                    "id": agent.user_id,
+                    "username": agent.user.username,
+                    "email": agent.user.email,
+                    "display_name": agent.user.display_name,
+                },
+            }
+            for agent in agents[:200]
+        ])
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):
@@ -94,7 +158,7 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def inactive(self, request):
-        agents = (Agent.objects.filter(user__brand=admin_company(request))
+        agents = (Agent.objects.filter(user__brand=operator_company(request))
                   .exclude(is_active=True, user__is_active=True)
                   .select_related("user").order_by("-deactivated_at", "-pk"))
         return Response(InactiveAgentSerializer(agents, many=True).data)
@@ -112,8 +176,8 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
 
     @transaction.atomic
     def _set_active(self, request, pk, active):
-        company = admin_company(request)
-        pin_error = check_admin_pin(request, required=True)
+        company = operator_company(request)
+        pin_error = check_admin_pin(request, required=request.user.role == "ADMIN")
         if pin_error:
             return pin_error
         agent = get_object_or_404(
@@ -131,12 +195,13 @@ class AgentActivationSerializer(serializers.Serializer):
     active = serializers.BooleanField()
 
 
-class AgentDetail(APIView):
+class AgentDetail(StaffAccessMixin, APIView):
     permission_classes = [IsAuthenticated]
+    staff_access_rules = {"GET": ["agents.view"]}
 
     def get(self, request, user_id):
-        if request.user.role == "ADMIN":
-            agents = Agent.objects.filter(user__brand=admin_company(request))
+        if request.user.role in ("ADMIN", "SUB_ADMIN"):
+            agents = Agent.objects.filter(user__brand=operator_company(request))
         else:
             agents = Agent.objects.filter(user=request.user)
         agent = get_object_or_404(agents, user_id=user_id)
@@ -152,6 +217,7 @@ class AgentItemsView(APIView):
         biz = admin_business(request.user)
         qs = (
             _catalog_assignments(agent, request.user)
+            .filter(variant__item__is_deleted=False)
             .select_related("variant__item")
             .prefetch_related("variant__sizes")
         )
@@ -176,15 +242,44 @@ class AgentItemsView(APIView):
     @transaction.atomic
     def post(self, request, agent_id):
         agent = _catalog_agent(request, agent_id, write=True)
-        variant_ids = request.data.get("variant_ids", [])
+        agent = get_object_or_404(
+            Agent.objects.select_for_update()
+            .select_related("user")
+            .filter(
+                user__brand_id=agent.user.brand_id,
+                is_active=True,
+                user__is_active=True,
+            ),
+            pk=agent.pk,
+        )
+        variant_ids = request.data.get("variant_ids")
 
         if not isinstance(variant_ids, list):
             return Response(
                 {"error": "variant_ids must be a list"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if any(type(variant_id) is not int or variant_id < 1 for variant_id in variant_ids):
+            return Response(
+                {"error": "variant_ids must contain positive integer IDs"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         biz = admin_business(request.user)
+        candidates = ItemVariant.objects.select_for_update().filter(
+            item__brand_id=agent.user.brand_id,
+            item__is_deleted=False,
+            id__in=variant_ids,
+        )
+        if biz:
+            candidates = candidates.filter(item__type=biz)
+        variants_by_id = {variant.id: variant for variant in candidates}
+        if set(variant_ids) != set(variants_by_id):
+            return Response(
+                {"error": "One or more variants are unavailable for this agent."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         existing_qs = _catalog_assignments(agent, request.user)
         existing_variant_ids = set(
             existing_qs.values_list("variant_id", flat=True)
@@ -198,18 +293,16 @@ class AgentItemsView(APIView):
         ids_to_add = incoming_variant_ids - existing_variant_ids
         assigned_count = 0
         for variant_id in ids_to_add:
-            try:
-                candidates = ItemVariant.objects.filter(item__brand_id=agent.user.brand_id)
-                if biz:
-                    candidates = candidates.filter(item__type=biz)
-                variant = candidates.get(id=variant_id)
-                AgentItem.objects.create(agent=agent, variant=variant)
+            _, created = AgentItem.objects.get_or_create(
+                agent=agent,
+                variant=variants_by_id[variant_id],
+            )
+            if created:
                 assigned_count += 1
-            except ItemVariant.DoesNotExist:
-                pass
 
         qs = (
             _catalog_assignments(agent, request.user)
+            .filter(variant__item__is_deleted=False)
             .select_related("variant__item")
             .prefetch_related("variant__sizes")
             .all()
@@ -281,7 +374,9 @@ class AgentItemTransferView(APIView):
             )
 
         biz = admin_business(request.user)
-        source_items = _catalog_assignments(source_agent, request.user)
+        source_items = _catalog_assignments(source_agent, request.user).filter(
+            variant__item__is_deleted=False
+        )
         
         if biz:
             source_items = source_items.filter(variant__item__type=biz)
@@ -341,7 +436,9 @@ class AgentItemCopyView(APIView):
             )
 
         biz = admin_business(request.user)
-        source_items = _catalog_assignments(source_agent, request.user)
+        source_items = _catalog_assignments(source_agent, request.user).filter(
+            variant__item__is_deleted=False
+        )
         
         if biz:
             source_items = source_items.filter(variant__item__type=biz)

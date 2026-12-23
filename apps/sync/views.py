@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import OPERATOR_ROLES, admin_business
+from apps.accounts.staff_access import ExcludeSubAdmin
 from apps.agents.models import Agent
 from apps.business.datasets import actor_context
 from apps.customers.serializers import CustomerSerializer
@@ -43,7 +44,7 @@ def _agent_id(user):
 
 
 class SyncTicketView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ExcludeSubAdmin]
 
     def post(self, request):
         if not settings.SYNC_REALTIME_ENABLED:
@@ -64,7 +65,7 @@ class SyncTicketView(APIView):
 
 
 class SyncChangesView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ExcludeSubAdmin]
 
     def get(self, request):
         company = _company(request.user)
@@ -111,7 +112,7 @@ class SyncChangesView(APIView):
 
 
 class SyncStateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ExcludeSubAdmin]
 
     def get(self, request):
         company = _company(request.user)
@@ -128,7 +129,7 @@ class SyncStateView(APIView):
 
 
 class SyncSnapshotView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ExcludeSubAdmin]
 
     def get(self, request):
         entity = request.query_params.get("entity", "")

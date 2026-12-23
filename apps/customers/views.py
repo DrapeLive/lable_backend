@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -11,7 +12,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from apps.accounts.permissions import OPERATOR_ROLES, check_admin_pin
+from apps.accounts.permissions import OPERATOR_ROLES, check_admin_pin, operator_company
+from apps.accounts.staff_access import StaffAccessMixin, enforce_staff_access
 from apps.agents.models import Agent
 from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import commercial_operation, operating_context
@@ -40,12 +42,22 @@ class CustomerPagination(PageNumberPagination):
     max_page_size = 100
 
 
-class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
+class CustomerViewSet(StaffAccessMixin, CommercialWriteMixin, ModelViewSet):
     serializer_class = CustomerSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CustomerPagination
     filter_backends = [SearchFilter]
     search_fields = ["name", "address", "contact"]
+    staff_access_rules = {
+        "list": ["customers.view"],
+        "retrieve": ["customers.view", "orders.view", "orders.create", "orders.edit"],
+        "create": ["customers.create"],
+        "update": ["customers.edit"],
+        "partial_update": ["customers.edit"],
+        "destroy": ["customers.delete"],
+        "delete_info": ["customers.delete"],
+        "lookup": ["orders.view", "orders.create", "orders.edit", "customers.view", "customers.create", "customers.edit"],
+    }
 
     def commercial_brand(self, request):
         return self.tenant_id()
@@ -53,7 +65,7 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
     def tenant_id(self):
         user = self.request.user
         if user.role in OPERATOR_ROLES:
-            return _customer_admin_company(self.request).pk
+            return operator_company(self.request).pk
         if user.role == "AGENT" and user.brand_id and getattr(user, "agent", None) and user.agent.is_active:
             return user.brand_id
         raise PermissionDenied("An active tenant membership is required.")
@@ -117,6 +129,44 @@ class CustomerViewSet(CommercialWriteMixin, ModelViewSet):
             require_operational_connection(customer.tally_ledger.connection)
         # Persist the resolved owner before an admin clears a legacy agent link.
         serializer.save(company_id=self.tenant_id())
+
+    @action(detail=False, methods=["get"], url_path="lookup")
+    def lookup(self, request):
+        """Minimal active-customer choices for order forms and pickers."""
+        queryset = self.get_queryset().filter(is_active=True).select_related("agent__user", "preferred_transport")
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(Q(name__icontains=search) | Q(contact__icontains=search))
+        customer_id = request.query_params.get("id")
+        if customer_id:
+            if not customer_id.isascii() or not customer_id.isdecimal() or len(customer_id) > 18:
+                return Response({"detail": "Use a valid customer ID."}, status=400)
+            queryset = queryset.filter(pk=int(customer_id))
+        page = self.paginate_queryset(queryset)
+        rows = page if page is not None else queryset[:100]
+        data = [
+            {
+                "id": customer.pk,
+                "name": customer.name,
+                "contact": customer.contact,
+                "address": customer.address,
+                "gst": customer.gst,
+                "agent": customer.agent_id,
+                "agent_id": customer.agent_id,
+                "agent_name": (
+                    customer.agent.user.display_name
+                    or customer.agent.user.username
+                ) if customer.agent_id else None,
+                "preferred_transport": customer.preferred_transport_id,
+                "preferred_transport_name": customer.preferred_transport.name
+                if customer.preferred_transport_id else None,
+                "is_active": customer.is_active,
+            }
+            for customer in rows
+        ]
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):

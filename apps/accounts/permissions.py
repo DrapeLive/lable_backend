@@ -1,5 +1,6 @@
 from re import fullmatch
 
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -39,12 +40,42 @@ class IsAdminOrSelfAgent(BasePermission):
         return request.user and request.user.is_authenticated
 
     def has_object_permission(self, request, view, obj):
-        if request.user.role == "ADMIN":
-            return obj.user.brand_id == request.user.brand_id
-        if request.user.role == "SUB_ADMIN" and request.method in ("GET", "HEAD", "OPTIONS"):
+        if request.user.role in ("ADMIN", "SUB_ADMIN"):
             return obj.user.brand_id == request.user.brand_id
 
         return obj.user == request.user
+
+
+def operator_company(request, required=True):
+    """Company scope for an administrator or an authorized sub-administrator.
+
+    Sub-admins are always pinned to their own brand and cannot use the
+    ``company`` request parameter to select another tenant.  Admin behaviour
+    keeps using the stricter ``admin_company`` helper.
+    """
+    user = request.user
+    if not getattr(user, "is_authenticated", False) or getattr(user, "role", None) not in OPERATOR_ROLES:
+        raise PermissionDenied("Administrator access is required.")
+    if user.role == "ADMIN":
+        from apps.tally.permissions import admin_company
+
+        return admin_company(request, required=required)
+    company_id = request.query_params.get("company") or (
+        request.data.get("company") if hasattr(request, "data") else None
+    )
+    if company_id not in (None, ""):
+        if str(company_id) != str(user.brand_id):
+            raise PermissionDenied("You cannot access another company.")
+        try:
+            from apps.business.models import Brand
+
+            if not Brand.objects.filter(pk=company_id, is_active=True).exists():
+                raise ValidationError({"company": "Unknown company."})
+        except (TypeError, ValueError):
+            raise ValidationError({"company": "Unknown company."})
+    if not user.brand_id or user.brand is None or not user.brand.is_active:
+        raise PermissionDenied("Your account is not linked to an active company.")
+    return user.brand
 
 
 def admin_business(user):

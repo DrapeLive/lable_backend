@@ -19,6 +19,11 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.accounts.recovery import schedule_brand_identity_sync
+from apps.accounts.staff_access import (
+    empty_permissions,
+    normalize_permissions,
+    permissions_for,
+)
 
 from .models import Brand, CompanySubscription, PlatformAudit, SubscriptionPlan
 from .platform_authentication import PlatformAuthentication
@@ -123,15 +128,83 @@ class AssignmentSerializer(serializers.Serializer):
 
 
 class StaffSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=12, max_length=128)
+    password = serializers.CharField(
+        write_only=True, min_length=12, max_length=128, trim_whitespace=False
+    )
+    permissions = serializers.JSONField(required=False, default=empty_permissions)
 
     class Meta:
         model = User
-        fields = ("id", "username", "email", "display_name", "password", "is_active")
-        read_only_fields = ("is_active",)
+        fields = (
+            "id", "username", "email", "display_name", "password", "is_active",
+            "permissions",
+        )
+        read_only_fields = ("id", "is_active")
+        extra_kwargs = {"display_name": {"required": False, "allow_blank": True}}
+
+    def validate_username(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("Enter a username.")
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("This username is already taken.")
+        return value
+
+    def validate_email(self, value):
+        value = (value or "").strip().lower()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError(
+                "An account already exists for this email address."
+            )
+        return value
+
+    def validate_password(self, value):
+        if value != value.strip():
+            raise serializers.ValidationError(
+                "Remove spaces from the beginning and end of the password."
+            )
+        return value
+
+    def validate_permissions(self, value):
+        try:
+            return normalize_permissions(value, strict=True)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["permissions"] = permissions_for(instance)
+        return data
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+        password = validated_data.pop("password")
+        permissions = validated_data.pop("permissions", None) or empty_permissions()
+        return User.objects.create_user(
+            password=password,
+            subadmin_permissions=normalize_permissions(permissions),
+            **validated_data,
+        )
+
+
+class StaffUpdateSerializer(serializers.Serializer):
+    display_name = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+    permissions = serializers.JSONField(required=False)
+    active = serializers.BooleanField(required=False)
+
+    def validate_permissions(self, value):
+        try:
+            return normalize_permissions(value, strict=True)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+
+    def validate(self, data):
+        if not data:
+            raise serializers.ValidationError(
+                "Supply display_name, permissions or active."
+            )
+        return data
 
 
 class CompanyAdminSerializer(serializers.ModelSerializer):
@@ -293,7 +366,7 @@ class ActivationSerializer(serializers.Serializer):
 class TenantSubscriptionView(APIView):
     def get(self, request):
         user = request.user
-        if not user.is_authenticated or not user.brand_id or user.role not in ("ADMIN", "SUB_ADMIN"):
+        if not user.is_authenticated or not user.brand_id or user.role != "ADMIN":
             raise PermissionDenied
         return Response(subscription_details(user.brand_id))
 
@@ -301,12 +374,16 @@ class TenantSubscriptionView(APIView):
 class SubAdminView(APIView):
     def company(self, request):
         if not request.user.is_authenticated or request.user.role != "ADMIN" or not request.user.brand_id:
-            raise PermissionDenied
+            raise PermissionDenied("Only the company administrator can manage sub-admins.")
         return request.user.brand
 
-    def get(self, request):
+    def get(self, request, user_id=None):
         company = self.company(request)
-        return Response(StaffSerializer(User.objects.filter(brand=company, role="SUB_ADMIN"), many=True).data)
+        queryset = User.objects.filter(brand=company, role="SUB_ADMIN").order_by("pk")
+        if user_id is None:
+            return Response(StaffSerializer(queryset, many=True).data)
+        user = get_object_or_404(queryset, pk=user_id)
+        return Response(StaffSerializer(user).data)
 
     @transaction.atomic
     def post(self, request):
@@ -314,20 +391,71 @@ class SubAdminView(APIView):
         serializer = StaffSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         require_capacity(company.pk, "sub_admins")
-        serializer.save(brand=company, role="SUB_ADMIN")
-        audit(request.user, "sub_admin_created", company, user_id=serializer.instance.pk)
-        return Response(serializer.data, status=201)
+        user = serializer.save(brand=company, role="SUB_ADMIN")
+        audit(
+            request.user,
+            "sub_admin_created",
+            company,
+            user_id=user.pk,
+            permissions=permissions_for(user),
+        )
+        return Response(StaffSerializer(user).data, status=201)
 
     @transaction.atomic
     def patch(self, request, user_id):
         company = self.company(request)
-        serializer = ActivationSerializer(data=request.data)
+        serializer = StaffUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = get_object_or_404(User.objects.select_for_update(), pk=user_id, brand=company, role="SUB_ADMIN")
-        active = serializer.validated_data["active"]
-        if active and not user.is_active:
-            require_capacity(company.pk, "sub_admins")
-        user.is_active = active
-        user.save(update_fields=["is_active"])
-        audit(request.user, "sub_admin_activation", company, user_id=user.pk, active=active)
+        data = serializer.validated_data
+        user = get_object_or_404(
+            User.objects.select_for_update(),
+            pk=user_id,
+            brand=company,
+            role="SUB_ADMIN",
+        )
+        fields = []
+        permissions_changed = False
+        profile_changed = False
+        if "display_name" in data and data["display_name"] != user.display_name:
+            user.display_name = data["display_name"]
+            fields.append("display_name")
+            profile_changed = True
+        if "permissions" in data:
+            permissions = normalize_permissions(data["permissions"])
+            if permissions != permissions_for(user):
+                user.subadmin_permissions = permissions
+                fields.append("subadmin_permissions")
+                permissions_changed = True
+        active_changed = "active" in data and data["active"] != user.is_active
+        if active_changed:
+            if data["active"]:
+                require_capacity(company.pk, "sub_admins")
+            user.is_active = data["active"]
+            fields.append("is_active")
+        if fields:
+            user.save(update_fields=fields)
+        if active_changed:
+            audit(
+                request.user,
+                "sub_admin_activation",
+                company,
+                user_id=user.pk,
+                active=user.is_active,
+            )
+        if permissions_changed:
+            audit(
+                request.user,
+                "sub_admin_permissions_updated",
+                company,
+                user_id=user.pk,
+                permissions=permissions_for(user),
+            )
+        if profile_changed:
+            audit(
+                request.user,
+                "sub_admin_profile_updated",
+                company,
+                user_id=user.pk,
+                display_name=user.display_name,
+            )
         return Response(StaffSerializer(user).data)

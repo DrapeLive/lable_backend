@@ -148,16 +148,16 @@ class SaaSOperationsTests(TestCase):
         self.assertEqual(self.client.get(f"/api/items/types/{chart['id']}/").status_code, 404)
         self.assertEqual(self.client.get(f"/api/items/{item['id']}/").status_code, 404)
 
-    def test_sub_admin_cannot_edit_charts_or_platform(self):
+    def test_sub_admin_cannot_access_admin_only_surfaces(self):
         sub_admin = User.objects.create_user(
             username="staff", email="staff@example.com", role="SUB_ADMIN", brand=self.company,
         )
         self.client.force_authenticate(sub_admin)
-        subscription = self.client.get("/api/subscription/")
-        self.assertEqual(subscription.status_code, 200)
-        self.assertEqual(subscription.data["features"], {"tally": False})
+        self.assertEqual(self.client.get("/api/subscription/").status_code, 403)
         self.assertEqual(self.client.get("/api/items/types/?configure=1").status_code, 403)
         self.assertEqual(self.client.get("/api/platform/companies/").status_code, 403)
+        self.assertEqual(self.client.get("/api/notification/order-notifications/").status_code, 403)
+        self.assertEqual(self.client.get("/api/sub-admins/").status_code, 403)
 
     def test_delete_size_chart_preserves_history_and_hides_it_from_catalogue(self):
         chart = self.create_chart()

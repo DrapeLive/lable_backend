@@ -4,6 +4,8 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models, router, transaction
 
+from .staff_access import empty_permissions
+
 _SECURITY_FIELDS = {"password", "email", "is_active", "role", "brand_id", "business", "is_superuser", "is_staff"}
 
 
@@ -27,6 +29,7 @@ class User(AbstractUser):
     )
     display_name = models.CharField(max_length=255, blank=True, default="")
     pin = models.CharField(max_length=128, blank=True, default="")
+    subadmin_permissions = models.JSONField(default=empty_permissions, blank=True)
     auth_generation = models.PositiveBigIntegerField(default=0, editable=False)
     firebase_uid = models.CharField(max_length=128, unique=True, null=True, blank=True, editable=False)
     firebase_sync_pending = models.BooleanField(default=False, editable=False)

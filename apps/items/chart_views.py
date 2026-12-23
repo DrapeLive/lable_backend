@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsAdmin, IsAgentOrAdmin
+from apps.accounts.staff_access import StaffAccessMixin
 from apps.business.models import Brand
 
 from .models import ItemType, SizeRange
@@ -57,8 +58,12 @@ def chart_payload(item_type, *, include_members=False):
     return result
 
 
-class ItemTypeView(APIView):
+class ItemTypeView(StaffAccessMixin, APIView):
     http_method_names = ["get", "post", "head", "options"]
+    staff_access_rules = {
+        "GET": ["stock.view", "orders.view", "orders.create", "orders.edit",
+                "agents.view", "agents.edit"],
+    }
 
     def get_permissions(self):
         if self.request.method == "GET" and self.request.query_params.get("configure") != "1":

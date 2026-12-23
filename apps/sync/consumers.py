@@ -35,6 +35,8 @@ def _identity(ticket):
     if session is None:
         return None
     user, session_until, access_session, credential = session
+    if user.role == "SUB_ADMIN":
+        return None
     if user.brand_id and not user.brand.is_active:
         return None
     from apps.agents.models import Agent

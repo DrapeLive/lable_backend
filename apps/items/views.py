@@ -19,6 +19,7 @@ from drf_spectacular.utils import OpenApiTypes, extend_schema
 
 from apps.items.media import variant_media_url
 from apps.accounts.permissions import IsCompanyOperator, IsAgentOrAdmin, admin_business, check_admin_pin
+from apps.accounts.staff_access import StaffAccessMixin
 from apps.agents.models import Agent, AgentItem
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import commercial_operation
@@ -228,9 +229,25 @@ class InventoryWriteMixin(CommercialWriteMixin):
         return False  # The physical catalog is Brand-owned across commercial generations.
 
 
-class ItemViewSet(InventoryWriteMixin, ModelViewSet):
+class ItemViewSet(StaffAccessMixin, InventoryWriteMixin, ModelViewSet):
     queryset = Item.objects.select_related("item_type").prefetch_related("variants__sizes").all()
     serializer_class = ItemSerializer
+    staff_access_rules = {
+        "list": ["stock.view"],
+        "retrieve": ["stock.view"],
+        "create": ["stock.create"],
+        "update": ["stock.edit"],
+        "partial_update": ["stock.edit"],
+        "destroy": ["stock.delete"],
+        "variant_stock": ["stock.edit"],
+        "get_stock_list": ["stock.view"],
+        "order_options": ["stock.view", "orders.view", "orders.create", "orders.edit"],
+        "items_sync": ["stock.view"],
+        "get_by_qr": ["stock.view", "orders.view", "orders.create", "orders.edit"],
+        "get_archived": ["stock.view"],
+        "check_out_of_stock": ["stock.view", "orders.view", "orders.create", "orders.edit"],
+        "customer_requirements": ["orders.view", "stock.view"],
+    }
 
     def get_permissions(self):
         if self.action == "items_sync":
@@ -287,6 +304,14 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="stock-list")
     def get_stock_list(self, request):
+        return self._stock_list_payload(request)
+
+    @action(detail=False, methods=["get"], url_path="order-options")
+    def order_options(self, request):
+        """Stock choices for order forms (includes users without Stock access)."""
+        return self._stock_list_payload(request)
+
+    def _stock_list_payload(self, request):
         variants = ItemVariant.objects.order_by("id").prefetch_related("sizes")
         items = (
             filter_items_by_business(
@@ -748,8 +773,16 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
         )
 
 
-class ItemCategoryViewSet(ModelViewSet):
+class ItemCategoryViewSet(StaffAccessMixin, ModelViewSet):
     serializer_class = ItemCategorySerializer
+    staff_access_rules = {
+        "list": ["stock.view"],
+        "retrieve": ["stock.view"],
+        "create": [],
+        "update": [],
+        "partial_update": [],
+        "destroy": [],
+    }
 
     def get_queryset(self):
         company_id = self.request.user.brand_id
@@ -790,14 +823,30 @@ class ItemCategoryViewSet(ModelViewSet):
     def perform_update(self, serializer):
         self._save(serializer)
 
+    def destroy(self, request, *args, **kwargs):
+        if request.user.role == "SUB_ADMIN":
+            pin_error = check_admin_pin(request)
+            if pin_error:
+                return pin_error
+        return super().destroy(request, *args, **kwargs)
 
-class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
+
+class ItemVariantViewSet(StaffAccessMixin, InventoryWriteMixin, ModelViewSet):
     queryset = (
         ItemVariant.objects.prefetch_related("sizes")
         .filter(item__is_deleted=False)
         .all()
     )
     serializer_class = ItemVariantSerializer
+    staff_access_rules = {
+        "list": ["stock.view"],
+        "retrieve": ["stock.view"],
+        "create": ["stock.create"],
+        "update": ["stock.edit"],
+        "partial_update": ["stock.edit"],
+        "destroy": ["stock.delete"],
+        "get_all_variants": ["stock.view"],
+    }
 
     def get_queryset(self):
         user = self.request.user
@@ -810,6 +859,13 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
         if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:
             return [IsCompanyOperator()]
         return [IsAuthenticated()]
+
+    def destroy(self, request, *args, **kwargs):
+        if request.user.role == "SUB_ADMIN":
+            pin_error = check_admin_pin(request)
+            if pin_error:
+                return pin_error
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="all")
     def get_all_variants(self, request):
@@ -863,8 +919,12 @@ class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
         return Response(result)
 
 
-class SizeRangesAPIView(APIView):
+class SizeRangesAPIView(StaffAccessMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
+    staff_access_rules = {
+        "GET": ["stock.view", "orders.view", "orders.create", "orders.edit",
+                "agents.view", "agents.edit"],
+    }
 
     def get(self, request):
         item_sizes = ITEM_CREATION_SIZES_BY_TYPE

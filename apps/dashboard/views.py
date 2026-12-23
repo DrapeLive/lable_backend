@@ -9,46 +9,61 @@ from apps.orders.models import Order, OrderItem, OrderLog
 from apps.orders.utils import get_piece_count
 from apps.agents.models import Agent
 from apps.accounts.permissions import IsCompanyOperator, IsSuperuser, admin_business
+from apps.accounts.staff_access import StaffAccessMixin, permissions_for
 from apps.orders.views import tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
 
-class AdminDashboardView(APIView):
+class AdminDashboardView(StaffAccessMixin, APIView):
     permission_classes = [IsCompanyOperator | IsSuperuser]
+    staff_access_rules = {
+        "GET": ["orders.view", "customers.view", "agents.view", "reports.view"],
+    }
 
     def get(self, request):
+        permissions = permissions_for(request.user)
+        can_view_orders = permissions["orders"]["view"]
+        can_view_customers = permissions["customers"]["view"]
+        can_view_agents = permissions["agents"]["view"]
         biz = request.user.business
-        order_qs = tenant_orders(request.user)
-        if biz:
-            order_qs = order_qs.filter(items__item_type=biz).distinct()
-        # D2: an admin only sees/counts their own drafts.
-        counts = dict(order_qs.filter(~Q(status="DRAFT") | Q(created_by=request.user))
-                      .order_by().values("status").annotate(count=Count("pk", distinct=True))
-                      .values_list("status", "count"))
-        data = {status.lower(): counts.get(status, 0) for status, _ in Order.STATUS_CHOICES}
-
+        data = {status.lower(): 0 for status, _ in Order.STATUS_CHOICES}
         agents = []
-        customers = authorized_customers(request.user, include_inactive=True)
-        if biz:
-            customers = customers.filter(order__in=order_qs)
-        customer_counts = dict(customers.order_by().values("agent_id").annotate(
-            count=Count("pk", distinct=True),
-        ).values_list("agent_id", "count"))
-        for agent in Agent.objects.filter(is_active=True, user__brand_id=request.user.brand_id).select_related("user"):
-            customers_count = customer_counts.get(agent.pk, 0)
-            agents.append({
-                "agent": agent.user.username,
-                "customers": customers_count
-            })
+        if can_view_orders:
+            order_qs = tenant_orders(request.user)
+            if biz:
+                order_qs = order_qs.filter(items__item_type=biz).distinct()
+            # D2: an admin only sees/counts their own drafts.
+            counts = dict(order_qs.filter(~Q(status="DRAFT") | Q(created_by=request.user))
+                          .order_by().values("status").annotate(count=Count("pk", distinct=True))
+                          .values_list("status", "count"))
+            data = {status.lower(): counts.get(status, 0) for status, _ in Order.STATUS_CHOICES}
+
+        if can_view_customers or can_view_agents:
+            order_qs = tenant_orders(request.user)
+            customers = authorized_customers(request.user, include_inactive=True)
+            if biz:
+                customers = customers.filter(order__in=order_qs)
+            customer_counts = dict(customers.order_by().values("agent_id").annotate(
+                count=Count("pk", distinct=True),
+            ).values_list("agent_id", "count"))
+            for agent in Agent.objects.filter(is_active=True, user__brand_id=request.user.brand_id).select_related("user"):
+                if not (can_view_agents or request.user.role == "ADMIN" or request.user.is_superuser):
+                    continue
+                customers_count = customer_counts.get(agent.pk, 0) if can_view_customers else 0
+                agents.append({
+                    "agent": agent.user.username,
+                    "customers": customers_count,
+                })
 
         return Response({
             "order_summary": data,
-            "agents": agents
+            "agents": agents,
         })
 
 
-class AdminAnalyticsView(APIView):
+class AdminAnalyticsView(StaffAccessMixin, APIView):
     permission_classes = [IsCompanyOperator | IsSuperuser]
+    staff_access_rules = {"GET": ["reports.view"]}
 
     @extend_schema(
         summary="Analytics KPIs, trend, top lists and dispatch time metrics",
